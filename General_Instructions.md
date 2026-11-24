@@ -26,4 +26,4 @@ There two global md files other than this, specification sheet version 1.0 and v
 
 INSTRUCTION 5:
 
-You have to create all the project files in your respective folders. You can add the build files in .gitignore. Every commit should be meaningful.
+You have to create all the project files in your respective folders. You can add the build files in .gitignore. Every commit should be meaningful. And it is better to create your separate branch with your name and work on that branch.
