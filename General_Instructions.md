@@ -8,9 +8,9 @@ INSTRUCTION 1:
 INSTRUCTION 2:
 
 For each task there are only three possible actions:
-    => If it seems ambigous, you can ask for furthur details.
-    => If it is illogical, you can dictate me.
-    => Start implimenting it.
+    => If it seems ambigous, you can ask for furthur details.    
+    => If it is illogical, you can dictate me.  
+    => Start implimenting it.  
 
 
 INSTRUCTION 3:
