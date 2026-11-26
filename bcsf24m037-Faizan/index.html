@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Smile Capture — Offline smile-based selfie capture web application interface.">
+  <title>Smile Capture — Automatic Selfie Studio</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Accessible skip link for keyboard users -->
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div class="app-shell">
+    <!-- =========================================================
+         A. HEADER
+         Application branding, short tagline, and system status
+         ========================================================= -->
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-indicator" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <span class="brand-title">Smile Capture</span>
+          <p class="brand-subtitle">Hands-free smile-triggered selfie studio</p>
+        </div>
+      </div>
+
+      <div class="header-status" role="status" aria-label="System status: Offline ready">
+        <span class="status-dot status-dot--green" aria-hidden="true"></span>
+        <span class="header-status-text">System Ready · Offline</span>
+      </div>
+    </header>
+
+    <!-- =========================================================
+         B. MAIN CONTENT (Two-Column Desktop / Single-Column Mobile)
+         ========================================================= -->
+    <main id="main-content" class="workspace">
+      <!-- LEFT SECTION: Information, Controls Summary & State Reference -->
+      <section class="info-panel" aria-labelledby="hero-heading">
+        <div class="info-intro">
+          <p class="eyebrow">AUTOMATIC SELFIE</p>
+          <h1 id="hero-heading" class="hero-title">Capture the moment when you smile.</h1>
+          <p class="hero-description">
+            Center your face in the frame and smile naturally. Smile Capture detects your expression in real time and automatically snaps a crisp selfie—completely offline.
+          </p>
+        </div>
+
+        <!-- Current Live Detection Status Summary -->
+        <div class="panel-card status-overview" aria-labelledby="current-status-label">
+          <div class="status-overview-top">
+            <h2 id="current-status-label" class="card-heading">Current Detection Status</h2>
+            <span class="state-pill state-pill--smile-locked">
+              <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>
+                <circle cx="7.2" cy="8.2" r="1" fill="currentColor"/>
+                <circle cx="12.8" cy="8.2" r="1" fill="currentColor"/>
+                <path d="M6.8 11.8C7.6 13.3 8.8 14 10 14C11.2 14 12.4 13.3 13.2 11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              <span>Smile locked</span>
+            </span>
+          </div>
+          <p class="status-overview-desc">Smile detected · Capture countdown.</p>
+
+          <!-- Static visual frame counter bar (Phase 2 OpenCV integration target) -->
+          <div class="frame-meter" aria-label="Smile lock progress: 4 of 6 frames">
+            <div class="frame-meter-header">
+              <span>Smile stability</span>
+              <span>4 / 6 frames</span>
+            </div>
+            <div class="frame-meter-track" role="progressbar" aria-valuenow="67" aria-valuemin="0" aria-valuemax="100" aria-label="Smile detection progress">
+              <div class="frame-meter-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Auto-Smile Toggle & Manual Capture Mode Visuals -->
+        <div class="panel-card mode-settings" aria-labelledby="capture-modes-heading">
+          <h2 id="capture-modes-heading" class="card-heading">Capture Modes</h2>
+
+          <label class="mode-row mode-toggle-label" for="auto-smile-panel">
+            <span class="mode-info">
+              <span class="mode-title">Auto-Smile Detection</span>
+              <span class="mode-desc">Triggers shutter automatically on sustained smile</span>
+            </span>
+            <span class="switch">
+              <input id="auto-smile-panel" class="switch-input" type="checkbox" checked aria-label="Toggle Auto-Smile Detection">
+              <span class="switch-track" aria-hidden="true">
+                <span class="switch-thumb"></span>
+              </span>
+            </span>
+          </label>
+
+          <div class="mode-divider" aria-hidden="true"></div>
+
+          <div class="mode-row">
+            <span class="mode-info">
+              <span class="mode-title">Manual Capture Mode</span>
+              <span class="mode-desc">Press the shutter button anytime for instant capture</span>
+            </span>
+            <span class="mode-badge">Always Ready</span>
+          </div>
+        </div>
+
+        <!-- Five Detection & Interaction States Reference -->
+        <div class="panel-card states-card" aria-labelledby="states-heading">
+          <h2 id="states-heading" class="card-heading">Detection &amp; Camera States</h2>
+          <ul class="state-list">
+            <li class="state-item">
+              <span class="state-pill state-pill--idle">
+                <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M8.5 7.5V12.5M11.5 7.5V12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <span>Idle</span>
+              </span>
+              <span class="state-desc">Camera ready · Awaiting face.</span>
+            </li>
+
+            <li class="state-item">
+              <span class="state-pill state-pill--face-detected">
+                <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M4.5 7V5.5C4.5 4.95 4.95 4.5 5.5 4.5H7M13 4.5H14.5C15.05 4.5 15.5 4.95 15.5 5.5V7M15.5 13V14.5C15.5 15.05 15.05 15.5 14.5 15.5H13M7 15.5H5.5C4.95 15.5 4.5 15.05 4.5 14.5V13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
+                </svg>
+                <span>Face detected</span>
+              </span>
+              <span class="state-desc">Good lighting · Face centered.</span>
+            </li>
+
+            <li class="state-item state-item--active">
+              <span class="state-pill state-pill--smile-locked">
+                <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>
+                  <circle cx="7.2" cy="8.2" r="1" fill="currentColor"/>
+                  <circle cx="12.8" cy="8.2" r="1" fill="currentColor"/>
+                  <path d="M6.8 11.8C7.6 13.3 8.8 14 10 14C11.2 14 12.4 13.3 13.2 11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <span>Smile locked</span>
+              </span>
+              <span class="state-desc">Smile detected · Capture countdown.</span>
+            </li>
+
+            <li class="state-item">
+              <span class="state-pill state-pill--captured">
+                <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>
+                  <path d="M6.5 10.2L8.9 12.6L13.6 7.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Captured</span>
+              </span>
+              <span class="state-desc">Photo saved to recent captures.</span>
+            </li>
+
+            <li class="state-item">
+              <span class="state-pill state-pill--error">
+                <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 3.5L17 16H3L10 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                  <path d="M10 8.2V11.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                  <circle cx="10" cy="13.8" r="0.9" fill="currentColor"/>
+                </svg>
+                <span>Camera error</span>
+              </span>
+              <span class="state-desc">Permission denied / device unavailable.</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- RIGHT SECTION: Camera Preview, Controls & Recent Captures Gallery -->
+      <section class="camera-workspace" aria-labelledby="camera-preview-heading">
+        <h2 id="camera-preview-heading" class="visually-hidden">Camera Preview and Capture Controls</h2>
+
+        <!-- Camera Preview Frame -->
+        <div class="camera-stage">
+          <!-- Phase 2: <video> and <canvas> layers mount inside .camera-preview -->
+          <div class="camera-preview" role="region" aria-label="Camera preview viewfinder">
+            <!-- Corner framing reticles -->
+            <span class="reticle reticle--tl" aria-hidden="true"></span>
+            <span class="reticle reticle--tr" aria-hidden="true"></span>
+            <span class="reticle reticle--bl" aria-hidden="true"></span>
+            <span class="reticle reticle--br" aria-hidden="true"></span>
+
+            <!-- Top camera status bar inside preview -->
+            <div class="preview-top-bar">
+              <div class="camera-status-tag">
+                <span class="status-dot status-dot--green" aria-hidden="true"></span>
+                <span>Camera Active · Front Lens</span>
+              </div>
+              <span class="preview-spec-tag">HD · Mirrored</span>
+            </div>
+
+            <!-- Circular Face Guide + Green Circular Progress Ring -->
+            <div class="face-guide-container">
+              <!-- CSS-only conic-gradient progress ring communicating smile progress -->
+              <div class="smile-progress-ring" aria-hidden="true"></div>
+              <div class="face-guide-circle">
+                <!-- Subtle placeholder face silhouette -->
+                <svg class="face-silhouette" viewBox="0 0 120 140" fill="none" aria-hidden="true">
+                  <ellipse cx="60" cy="52" rx="28" ry="34" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5"/>
+                  <path d="M22 126C25 102 41 90 60 90C79 90 95 102 98 126" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 5"/>
+                  <circle cx="49" cy="48" r="2.2" fill="currentColor"/>
+                  <circle cx="71" cy="48" r="2.2" fill="currentColor"/>
+                  <path d="M48 62C51.5 67.5 55.5 70 60 70C64.5 70 68.5 67.5 72 62" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+                <span class="guide-hint">Hold smile</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Status message directly below the camera preview -->
+          <div class="preview-status-bar" role="status" aria-live="polite">
+            <span class="state-pill state-pill--smile-locked">
+              <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>
+                <circle cx="7.2" cy="8.2" r="1" fill="currentColor"/>
+                <circle cx="12.8" cy="8.2" r="1" fill="currentColor"/>
+                <path d="M6.8 11.8C7.6 13.3 8.8 14 10 14C11.2 14 12.4 13.3 13.2 11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              <span>Smile locked</span>
+            </span>
+            <p class="preview-status-message">Smile detected · Capture countdown.</p>
+          </div>
+        </div>
+
+        <!-- C. CAMERA CONTROLS -->
+        <div class="camera-controls" role="group" aria-label="Camera controls">
+          <label class="control-toggle" for="auto-smile-camera">
+            <span class="switch">
+              <input id="auto-smile-camera" class="switch-input" type="checkbox" checked aria-label="Auto-Smile capture toggle">
+              <span class="switch-track" aria-hidden="true">
+                <span class="switch-thumb"></span>
+              </span>
+            </span>
+            <span class="control-toggle-label">Auto-Smile</span>
+          </label>
+
+          <button type="button" class="shutter-btn" aria-label="Take selfie manually">
+            <span class="shutter-btn-inner" aria-hidden="true"></span>
+          </button>
+
+          <div class="camera-indicator" aria-label="Camera status: Ready">
+            <svg class="indicator-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            </svg>
+            <span>Ready · 30 FPS</span>
+          </div>
+        </div>
+
+        <!-- D. CAPTURE CONTROLS -->
+        <div class="capture-controls" role="group" aria-label="Capture actions">
+          <button type="button" class="action-btn action-btn--secondary">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4.5 9.5C4.8 6.4 7.4 4 10.5 4C13.8 4 16.5 6.7 16.5 10C16.5 13.3 13.8 16 10.5 16C8.3 16 6.4 14.8 5.4 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M3.5 6.2L4.3 9.8L7.9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Retake</span>
+          </button>
+
+          <button type="button" class="action-btn action-btn--secondary">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.7"/>
+              <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.7"/>
+              <rect x="3.5" y="11" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.7"/>
+              <rect x="11" y="11" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.7"/>
+            </svg>
+            <span>View Gallery</span>
+          </button>
+
+          <button type="button" class="action-btn action-btn--primary">
+            <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M10 3.5V12.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              <path d="M6.5 9.2L10 12.7L13.5 9.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M4 15.5H16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            </svg>
+            <span>Download</span>
+          </button>
+        </div>
+
+        <!-- E. RECENT CAPTURES GALLERY -->
+        <section class="gallery-section" aria-labelledby="gallery-heading">
+          <div class="gallery-header">
+            <div class="gallery-title-group">
+              <h2 id="gallery-heading" class="gallery-title">Recent Captures</h2>
+              <span class="gallery-count">4 photos</span>
+            </div>
+
+            <button type="button" class="undo-btn" aria-label="Undo last capture deletion">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M6.5 7.5H12.2C14.6 7.5 16.5 9.4 16.5 11.8C16.5 14.2 14.6 16 12.2 16H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M8.5 4.8L5.5 7.5L8.5 10.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>Undo</span>
+            </button>
+          </div>
+
+          <div class="gallery-strip" role="list" aria-label="Captured selfie thumbnails">
+            <!-- Thumbnail 1: Visually distinct selected state -->
+            <article class="thumb-card thumb-card--selected" role="listitem">
+              <div class="thumb-visual thumb-visual--1" aria-label="Selected selfie capture from just now">
+                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.32"/>
+                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.32"/>
+                </svg>
+                <span class="thumb-selected-badge">Selected</span>
+                <span class="thumb-time">Just now</span>
+              </div>
+              <button type="button" class="thumb-delete-btn" aria-label="Delete selected capture from just now">
+                <span class="thumb-delete-visual" aria-hidden="true">×</span>
+              </button>
+            </article>
+
+            <!-- Thumbnail 2 -->
+            <article class="thumb-card" role="listitem">
+              <div class="thumb-visual thumb-visual--2" aria-label="Selfie capture from 1 minute ago">
+                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.28"/>
+                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.28"/>
+                </svg>
+                <span class="thumb-time">1m ago</span>
+              </div>
+              <button type="button" class="thumb-delete-btn" aria-label="Delete capture from 1 minute ago">
+                <span class="thumb-delete-visual" aria-hidden="true">×</span>
+              </button>
+            </article>
+
+            <!-- Thumbnail 3 -->
+            <article class="thumb-card" role="listitem">
+              <div class="thumb-visual thumb-visual--3" aria-label="Selfie capture from 3 minutes ago">
+                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.28"/>
+                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.28"/>
+                </svg>
+                <span class="thumb-time">3m ago</span>
+              </div>
+              <button type="button" class="thumb-delete-btn" aria-label="Delete capture from 3 minutes ago">
+                <span class="thumb-delete-visual" aria-hidden="true">×</span>
+              </button>
+            </article>
+
+            <!-- Thumbnail 4 -->
+            <article class="thumb-card" role="listitem">
+              <div class="thumb-visual thumb-visual--4" aria-label="Selfie capture from 6 minutes ago">
+                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.28"/>
+                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.28"/>
+                </svg>
+                <span class="thumb-time">6m ago</span>
+              </div>
+              <button type="button" class="thumb-delete-btn" aria-label="Delete capture from 6 minutes ago">
+                <span class="thumb-delete-visual" aria-hidden="true">×</span>
+              </button>
+            </article>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

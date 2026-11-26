@@ -1,0 +1,1148 @@
+/* ==========================================================================
+   Smile Capture — Phase 1 Frontend Stylesheet
+   Pure CSS3 (Design Tokens, Grid/Flexbox Layout, Accessibility & Responsive)
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. DESIGN TOKENS (:root CSS Variables)
+   -------------------------------------------------------------------------- */
+:root {
+  /* Core Palette (Figma Handoff) */
+  --color-bg: #0B1013;
+  --color-panel: #151B1F;
+  --color-surface: #252D32;
+  --color-surface-2: #303A40;
+  --color-green: #10B98A;
+  --color-green-dark: #087E68;
+  --color-green-soft: #183F38;
+  --color-white: #F5F8F7;
+  --color-muted: #AAB5B8;
+
+  /* Supporting Semantic Tokens */
+  --color-ink-on-green: #071410;
+  --color-error-bg: rgba(220, 68, 70, 0.16);
+  --color-error-border: rgba(248, 113, 113, 0.55);
+  --color-error-text: #FCA5A5;
+  --color-border-subtle: rgba(170, 181, 184, 0.14);
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Oxygen, Ubuntu, Cantarell, sans-serif;
+  --fs-hero: clamp(1.625rem, 2.5vw, 2rem);       /* ~32px on desktop */
+  --fs-screen-title: 1.3125rem;                  /* ~21px */
+  --fs-body: 0.875rem;                           /* 14px */
+  --fs-label: 0.75rem;                           /* 12px */
+  --fs-label-sm: 0.6875rem;                      /* 11px */
+
+  /* Spacing Scale (4, 8, 12, 16, 20, 24, 32px) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Border Radii (8, 14, 22px + Pill 999px) */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+
+  /* Layout & Preview Defaults */
+  --max-content-width: 1336px;
+  --smile-progress: 72%;
+  --transition-fast: 160ms ease;
+}
+
+/* --------------------------------------------------------------------------
+   2. BASE & RESET
+   -------------------------------------------------------------------------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--color-bg);
+  background-image: radial-gradient(
+    circle at 75% 15%,
+    rgba(16, 185, 138, 0.08),
+    transparent 45%
+  );
+  color: var(--color-white);
+  font-family: var(--font-sans);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+p,
+ul {
+  margin: 0;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Keyboard Focus Accessibility */
+:focus-visible {
+  outline: 2px solid var(--color-green);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--space-4);
+  top: -100px;
+  z-index: 100;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-green);
+  color: var(--color-ink-on-green);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: var(--space-4);
+}
+
+/* --------------------------------------------------------------------------
+   3. APP SHELL & HEADER
+   -------------------------------------------------------------------------- */
+.app-shell {
+  width: 100%;
+  max-width: var(--max-content-width);
+  margin-inline: auto;
+  padding: var(--space-5) var(--space-6) var(--space-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.brand-indicator {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-green);
+  box-shadow: 0 0 0 4px var(--color-green-soft);
+}
+
+.brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.brand-title {
+  font-size: var(--fs-screen-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--color-white);
+}
+
+.brand-subtitle {
+  font-size: var(--fs-label);
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-surface-2);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  color: var(--color-white);
+  white-space: nowrap;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+}
+
+.status-dot--green {
+  background-color: var(--color-green);
+}
+
+/* --------------------------------------------------------------------------
+   4. MAIN WORKSPACE (Two-Column Desktop Grid)
+   -------------------------------------------------------------------------- */
+.workspace {
+  display: grid;
+  /* Left info panel scales fluidly; right column accommodates 520px preview + stage padding */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 554px);
+  gap: var(--space-8);
+  align-items: start;
+}
+
+/* --------------------------------------------------------------------------
+   5. LEFT SECTION: INFORMATION PANEL
+   -------------------------------------------------------------------------- */
+.info-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.info-intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-green-soft);
+  border: 1px solid rgba(16, 185, 138, 0.35);
+  color: var(--color-green);
+  font-size: var(--fs-label-sm);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hero-title {
+  font-size: var(--fs-hero);
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: var(--color-white);
+}
+
+.hero-description {
+  max-width: 56ch;
+  color: var(--color-muted);
+  font-size: var(--fs-body);
+  line-height: 1.6;
+}
+
+.panel-card {
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.card-heading {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+/* Current Detection Status Card */
+.status-overview-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.status-overview-desc {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--color-white);
+}
+
+.frame-meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.frame-meter-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-label);
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.frame-meter-track {
+  height: 8px;
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface);
+  overflow: hidden;
+}
+
+.frame-meter-fill {
+  width: 67%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--color-green-dark), var(--color-green));
+}
+
+/* Mode Controls Card (Auto-Smile Toggle & Manual Mode Indicator) */
+.mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-height: 44px;
+}
+
+.mode-toggle-label {
+  cursor: pointer;
+}
+
+.mode-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mode-title {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--color-white);
+}
+
+.mode-desc {
+  font-size: var(--fs-label);
+  color: var(--color-muted);
+}
+
+.mode-divider {
+  height: 1px;
+  background-color: var(--color-surface);
+}
+
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-surface-2);
+  color: var(--color-white);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Accessible CSS Toggle Switch (44px+ hit target) */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 48px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+
+.switch-input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch-track {
+  width: 48px;
+  height: 28px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-2);
+  border: 1px solid var(--color-border-subtle);
+  display: flex;
+  align-items: center;
+  transition: background-color var(--transition-fast);
+}
+
+.switch-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-white);
+  transition: transform var(--transition-fast);
+}
+
+.switch-input:checked + .switch-track {
+  background-color: var(--color-green);
+  border-color: var(--color-green);
+}
+
+.switch-input:checked + .switch-track .switch-thumb {
+  transform: translateX(20px);
+  background-color: var(--color-ink-on-green);
+}
+
+.switch-input:focus-visible + .switch-track {
+  outline: 2px solid var(--color-green);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+   6. STATUS & INTERACTION STATE PILLS (5 Required States)
+   Each state combines distinct color, border, icon, and clear text.
+   -------------------------------------------------------------------------- */
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.pill-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* 1. Idle */
+.state-pill--idle {
+  background-color: var(--color-surface);
+  border-color: var(--color-surface-2);
+  color: var(--color-muted);
+}
+
+/* 2. Face Detected */
+.state-pill--face-detected {
+  background-color: var(--color-green-soft);
+  border-color: rgba(16, 185, 138, 0.5);
+  color: var(--color-white);
+}
+
+.state-pill--face-detected .pill-icon {
+  color: var(--color-green);
+}
+
+/* 3. Smile Locked */
+.state-pill--smile-locked {
+  background-color: var(--color-green);
+  border-color: var(--color-green);
+  color: var(--color-ink-on-green);
+}
+
+/* 4. Captured */
+.state-pill--captured {
+  background-color: var(--color-green-dark);
+  border-color: var(--color-green);
+  color: var(--color-white);
+}
+
+/* 5. Camera Error */
+.state-pill--error {
+  background-color: var(--color-error-bg);
+  border-color: var(--color-error-border);
+  color: var(--color-error-text);
+}
+
+/* 5-State Reference List inside Left Panel */
+.state-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.state-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: rgba(37, 45, 50, 0.45);
+  border: 1px solid transparent;
+}
+
+.state-item--active {
+  background-color: rgba(24, 63, 56, 0.45);
+  border-color: rgba(16, 185, 138, 0.35);
+}
+
+.state-desc {
+  font-size: var(--fs-label);
+  color: var(--color-muted);
+  text-align: right;
+}
+
+.state-item--active .state-desc {
+  color: var(--color-white);
+  font-weight: 500;
+}
+
+/* --------------------------------------------------------------------------
+   7. RIGHT SECTION: CAMERA PREVIEW & WORKSPACE
+   -------------------------------------------------------------------------- */
+.camera-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.camera-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+/* Desktop reference: ~520 x 510px proportions */
+.camera-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 520 / 510;
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg);
+  background-image:
+    radial-gradient(circle at 50% 48%, rgba(24, 63, 56, 0.38) 0%, rgba(11, 16, 19, 0.96) 70%);
+  border: 1px solid var(--color-surface-2);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+/* Subtle Corner Framing Reticles */
+.reticle {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: rgba(170, 181, 184, 0.35);
+  border-style: solid;
+  pointer-events: none;
+}
+
+.reticle--tl {
+  top: var(--space-3);
+  left: var(--space-3);
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: 4px;
+}
+
+.reticle--tr {
+  top: var(--space-3);
+  right: var(--space-3);
+  border-width: 2px 2px 0 0;
+  border-top-right-radius: 4px;
+}
+
+.reticle--bl {
+  bottom: var(--space-3);
+  left: var(--space-3);
+  border-width: 0 0 2px 2px;
+  border-bottom-left-radius: 4px;
+}
+
+.reticle--br {
+  bottom: var(--space-3);
+  right: var(--space-3);
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 4px;
+}
+
+/* Top Camera Status Label inside Preview */
+.preview-top-bar {
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-4);
+  right: var(--space-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.camera-status-tag,
+.preview-spec-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: rgba(21, 27, 31, 0.85);
+  border: 1px solid var(--color-surface-2);
+  font-size: var(--fs-label-sm);
+  font-weight: 500;
+  color: var(--color-white);
+}
+
+.preview-spec-tag {
+  color: var(--color-muted);
+}
+
+/* Circular Face Guide & CSS-Only Green Progress Ring */
+.face-guide-container {
+  position: relative;
+  width: clamp(210px, 56%, 272px);
+  aspect-ratio: 1 / 1;
+  display: grid;
+  place-items: center;
+}
+
+/* Uses conic-gradient + radial mask so Phase 2 JS only needs to update --smile-progress */
+.smile-progress-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: conic-gradient(
+    from 0deg,
+    var(--color-green) 0%,
+    var(--color-green) var(--smile-progress),
+    var(--color-surface) var(--smile-progress),
+    var(--color-surface) 100%
+  );
+  -webkit-mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 7px),
+    #000 calc(100% - 6px)
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 7px),
+    #000 calc(100% - 6px)
+  );
+  filter: drop-shadow(0 0 12px rgba(16, 185, 138, 0.32));
+}
+
+.face-guide-circle {
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+  border-radius: var(--radius-pill);
+  border: 1.5px dashed rgba(16, 185, 138, 0.55);
+  background-color: rgba(21, 27, 31, 0.42);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.face-silhouette {
+  width: 56%;
+  height: auto;
+  color: rgba(170, 181, 184, 0.45);
+}
+
+.guide-hint {
+  padding: 3px var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-green-soft);
+  border: 1px solid rgba(16, 185, 138, 0.4);
+  color: var(--color-white);
+  font-size: var(--fs-label-sm);
+  font-weight: 600;
+}
+
+/* Status Message Below Preview */
+.preview-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  flex-wrap: wrap;
+}
+
+.preview-status-message {
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--color-white);
+}
+
+/* --------------------------------------------------------------------------
+   8. CAMERA CONTROLS & CAPTURE CONTROLS
+   -------------------------------------------------------------------------- */
+.camera-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.control-toggle {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.control-toggle-label {
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--color-white);
+}
+
+/* Large Circular Manual Shutter Button (>= 44x44px touch target) */
+.shutter-btn {
+  justify-self: center;
+  width: 68px;
+  height: 68px;
+  padding: 5px;
+  border-radius: var(--radius-pill);
+  border: 3px solid var(--color-white);
+  background-color: transparent;
+  display: grid;
+  place-items: center;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.shutter-btn-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-white);
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.shutter-btn:hover {
+  border-color: var(--color-green);
+}
+
+.shutter-btn:hover .shutter-btn-inner {
+  background-color: var(--color-green);
+}
+
+.shutter-btn:active .shutter-btn-inner {
+  transform: scale(0.92);
+}
+
+.camera-indicator {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface);
+  color: var(--color-muted);
+  font-size: var(--fs-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.indicator-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--color-green);
+  flex-shrink: 0;
+}
+
+/* Capture Controls Row: Retake, View Gallery, Download */
+.capture-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.action-btn {
+  min-height: 46px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.action-btn--secondary {
+  background-color: var(--color-panel);
+  border-color: var(--color-surface-2);
+  color: var(--color-white);
+}
+
+.action-btn--secondary:hover {
+  background-color: var(--color-surface);
+  border-color: var(--color-muted);
+}
+
+.action-btn--primary {
+  background-color: var(--color-green);
+  border-color: var(--color-green);
+  color: var(--color-ink-on-green);
+}
+
+.action-btn--primary:hover {
+  background-color: var(--color-green-dark);
+  border-color: var(--color-green-dark);
+  color: var(--color-white);
+}
+
+.btn-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   9. RECENT CAPTURES GALLERY
+   -------------------------------------------------------------------------- */
+.gallery-section {
+  background-color: var(--color-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.gallery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.gallery-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.gallery-title {
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--color-white);
+}
+
+.gallery-count {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface);
+  color: var(--color-muted);
+  font-size: var(--fs-label-sm);
+  font-weight: 600;
+}
+
+.undo-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-surface-2);
+  background-color: var(--color-surface);
+  color: var(--color-white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.undo-btn:hover {
+  background-color: var(--color-surface-2);
+  border-color: var(--color-muted);
+}
+
+/* Horizontal Thumbnail Strip */
+.gallery-strip {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-3);
+  overflow-x: auto;
+  padding-bottom: var(--space-1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-surface-2) transparent;
+}
+
+.thumb-card {
+  position: relative;
+  flex: 0 0 108px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-surface-2);
+  background-color: var(--color-surface);
+  overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+
+.thumb-card--selected {
+  border-color: var(--color-green);
+  box-shadow: 0 0 0 2px rgba(16, 185, 138, 0.22);
+}
+
+.thumb-visual {
+  position: relative;
+  width: 100%;
+  height: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-2);
+}
+
+/* Local CSS Placeholder Gradient Themes (No External Image URLs) */
+.thumb-visual--1 {
+  background: linear-gradient(145deg, #183F38 0%, #252D32 100%);
+}
+
+.thumb-visual--2 {
+  background: linear-gradient(145deg, #252D32 0%, #151B1F 100%);
+}
+
+.thumb-visual--3 {
+  background: linear-gradient(145deg, #1D3439 0%, #252D32 100%);
+}
+
+.thumb-visual--4 {
+  background: linear-gradient(145deg, #283138 0%, #0B1013 100%);
+}
+
+.thumb-portrait {
+  width: 48px;
+  height: 48px;
+  color: var(--color-white);
+}
+
+.thumb-selected-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-green);
+  color: var(--color-ink-on-green);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.thumb-time {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: var(--radius-pill);
+  background-color: rgba(11, 16, 19, 0.78);
+  color: var(--color-white);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+/* Delete Button: 44x44px accessible touch target wrapping compact visual badge */
+.thumb-delete-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding-top: 5px;
+  padding-right: 5px;
+}
+
+.thumb-delete-visual {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background-color: rgba(11, 16, 19, 0.85);
+  border: 1px solid var(--color-surface-2);
+  color: var(--color-white);
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  line-height: 1;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.thumb-delete-btn:hover .thumb-delete-visual {
+  background-color: #B91C1C;
+  border-color: #FCA5A5;
+}
+
+/* --------------------------------------------------------------------------
+   10. RESPONSIVE BREAKPOINTS (Tablet & Mobile 430x932 Reference)
+   -------------------------------------------------------------------------- */
+@media (max-width: 1024px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+
+  /* Bring camera preview to the top on tablet/mobile so capture remains prominent */
+  .camera-workspace {
+    order: -1;
+    max-width: 560px;
+    width: 100%;
+    margin-inline: auto;
+  }
+
+  .info-panel {
+    max-width: 720px;
+    width: 100%;
+    margin-inline: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .app-shell {
+    padding: var(--space-3) var(--space-4) var(--space-6);
+    gap: var(--space-4);
+  }
+
+  .app-header {
+    padding: var(--space-3) var(--space-4);
+    flex-wrap: wrap;
+  }
+
+  .brand-subtitle {
+    font-size: var(--fs-label-sm);
+  }
+
+  /* Mobile reference frame: ~350 x 440px camera preview */
+  .camera-stage {
+    padding: var(--space-3);
+  }
+
+  .camera-preview {
+    max-width: 350px;
+    margin-inline: auto;
+    aspect-ratio: 350 / 440;
+  }
+
+  .preview-top-bar {
+    top: var(--space-3);
+    left: var(--space-3);
+    right: var(--space-3);
+  }
+
+  .preview-spec-tag {
+    display: none;
+  }
+
+  .face-guide-container {
+    width: clamp(190px, 68%, 240px);
+  }
+
+  .camera-controls {
+    grid-template-columns: 1fr auto;
+    gap: var(--space-3);
+  }
+
+  .camera-indicator {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .capture-controls {
+    gap: var(--space-2);
+  }
+
+  .action-btn {
+    padding: var(--space-2);
+    font-size: var(--fs-label);
+  }
+
+  .state-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  .state-desc {
+    text-align: left;
+  }
+}
+
+@media (max-width: 390px) {
+  .capture-controls {
+    grid-template-columns: 1fr;
+  }
+}
