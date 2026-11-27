@@ -195,6 +195,9 @@
   let requestCounter = 0;
   let captureBannerUntil = 0;
   let captureBannerTimerId = null;
+  let lastRenderedStateKey = null;
+  let lastProgressPct = null;
+  let lastStabilityText = null;
 
   /* ------------------------------------------------------------------------
      3. UI SYNCHRONIZATION HELPERS
@@ -202,13 +205,19 @@
 
   function updatePill(pillEl, pillClass, label, iconKey) {
     if (!pillEl) return;
+    const key = `${pillClass}|${label}|${iconKey}`;
+    if (pillEl.dataset.pillKey === key) return;
+    pillEl.dataset.pillKey = key;
     pillEl.className = `state-pill ${pillClass}`;
     pillEl.innerHTML = `${PILL_ICONS[iconKey]}<span>${label}</span>`;
   }
 
   function updateStatusDot(dotEl, dotClass) {
     if (!dotEl) return;
-    dotEl.className = `status-dot ${dotClass}`;
+    const nextClass = `status-dot ${dotClass}`;
+    if (dotEl.className !== nextClass) {
+      dotEl.className = nextClass;
+    }
   }
 
   function setActiveStateListItem(activeKey) {
@@ -223,16 +232,23 @@
 
   function updateSmileProgressUI(smileFrameCount, requiredFrames, showStability) {
     const pct = requiredFrames > 0 ? Math.round((smileFrameCount / requiredFrames) * 100) : 0;
-    document.documentElement.style.setProperty('--smile-progress', `${pct}%`);
-    if (smileProgressRingEl) {
-      smileProgressRingEl.style.setProperty('--smile-progress', `${pct}%`);
+    if (lastProgressPct !== pct) {
+      lastProgressPct = pct;
+      document.documentElement.style.setProperty('--smile-progress', `${pct}%`);
+      if (smileProgressRingEl) {
+        smileProgressRingEl.style.setProperty('--smile-progress', `${pct}%`);
+      }
     }
 
     if (showStability && window.SmileCaptureCascades?.areClassifiersReady()) {
-      if (cvStatusLabelEl) cvStatusLabelEl.textContent = 'Smile stability';
-      if (cvStatusTextEl) cvStatusTextEl.textContent = `${smileFrameCount} / ${requiredFrames} frames`;
-      if (cvProgressFillEl) cvProgressFillEl.style.width = `${pct}%`;
-      if (cvProgressTrackEl) cvProgressTrackEl.setAttribute('aria-valuenow', String(pct));
+      const nextText = `${smileFrameCount} / ${requiredFrames} frames`;
+      if (lastStabilityText !== nextText) {
+        lastStabilityText = nextText;
+        if (cvStatusLabelEl) cvStatusLabelEl.textContent = 'Smile stability';
+        if (cvStatusTextEl) cvStatusTextEl.textContent = nextText;
+        if (cvProgressFillEl) cvProgressFillEl.style.width = `${pct}%`;
+        if (cvProgressTrackEl) cvProgressTrackEl.setAttribute('aria-valuenow', String(pct));
+      }
     }
   }
 
@@ -267,6 +283,7 @@
   }
 
   function setCameraUIState(state, customHint) {
+    lastRenderedStateKey = null;
     const config = STATUS_UI_CONFIG[state] || STATUS_UI_CONFIG[CAMERA_STATES.ERROR];
     const isRunning = state === CAMERA_STATES.RUNNING;
     const isRequesting = state === CAMERA_STATES.REQUESTING;
@@ -394,6 +411,12 @@
       return;
     }
 
+    const renderKey = `${state}|${state === STATES.SMILE_DETECTED ? smileFrameCount : ''}`;
+    if (lastRenderedStateKey === renderKey) {
+      return;
+    }
+    lastRenderedStateKey = renderKey;
+
     switch (state) {
       case STATES.IDLE:
         // Only reset to Camera is off if stream is actually stopped
@@ -464,6 +487,7 @@
       window.clearTimeout(captureBannerTimerId);
       captureBannerTimerId = null;
     }
+    lastRenderedStateKey = null;
 
     updatePill(overviewStatusPillEl, pillClass, pillLabel, iconKey);
     updatePill(previewStatusPillEl, pillClass, pillLabel, iconKey);
@@ -522,6 +546,14 @@
 
   function releaseActiveStream() {
     window.SmileCaptureDetection?.stopDetection();
+    lastRenderedStateKey = null;
+    lastStabilityText = null;
+
+    if (captureBannerTimerId !== null) {
+      window.clearTimeout(captureBannerTimerId);
+      captureBannerTimerId = null;
+      captureBannerUntil = 0;
+    }
 
     if (activeStream) {
       activeStream.getTracks().forEach((track) => {
@@ -531,8 +563,11 @@
       activeStream = null;
     }
 
-    if (videoEl && videoEl.srcObject) {
-      videoEl.srcObject = null;
+    if (videoEl) {
+      videoEl.onloadedmetadata = null;
+      if (videoEl.srcObject) {
+        videoEl.srcObject = null;
+      }
     }
   }
 
@@ -686,6 +721,11 @@
     }
 
     if (videoEl) {
+      videoEl.onloadedmetadata = () => {
+        if (activeStream === stream) {
+          updateMirrorAndLensUI(true);
+        }
+      };
       videoEl.srcObject = stream;
       try {
         await videoEl.play();

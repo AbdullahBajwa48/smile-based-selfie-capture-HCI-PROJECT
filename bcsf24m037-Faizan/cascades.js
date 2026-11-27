@@ -158,6 +158,7 @@
       script.addEventListener('load', finishInit);
 
       script.addEventListener('error', () => {
+        script.remove();
         openCVPromise = null;
         reject(new Error('Unable to load OpenCV.js from assets/opencv/opencv.js.'));
       });

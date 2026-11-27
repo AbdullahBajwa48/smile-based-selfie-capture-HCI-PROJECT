@@ -83,6 +83,7 @@
   let currentDetectionState = DETECTION_STATES.IDLE;
   let isMirroredPreview = true;
   let onStateChangeCallback = null;
+  let overlayHasContent = false;
 
   /* ------------------------------------------------------------------------
      3. OPENCV MEMORY MANAGEMENT
@@ -131,8 +132,9 @@
    * Clears the overlay canvas so stale bounding boxes never linger.
    */
   function clearOverlay() {
-    if (!overlayCanvasEl || !overlayCtx) return;
+    if (!overlayCanvasEl || !overlayCtx || !overlayHasContent) return;
     overlayCtx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
+    overlayHasContent = false;
   }
 
   /**
@@ -229,6 +231,12 @@
   function renderDetections(faceRect, smileRect, procW, procH, videoW, videoH) {
     if (!overlayCanvasEl || !overlayCtx || !previewEl) return;
 
+    // Skip layout reads and canvas clears when there are no boxes to draw or erase
+    if (!faceRect && !smileRect) {
+      clearOverlay();
+      return;
+    }
+
     const viewW = previewEl.clientWidth;
     const viewH = previewEl.clientHeight;
     if (viewW <= 0 || viewH <= 0) return;
@@ -244,6 +252,7 @@
 
     overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     overlayCtx.clearRect(0, 0, viewW, viewH);
+    overlayHasContent = true;
 
     if (faceRect) {
       const faceBox = mapRectToOverlay(
@@ -353,6 +362,7 @@
    * Runs one detection cycle on the current webcam frame using Stage 3 classifiers.
    */
   function processFrame() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const cascades = window.SmileCaptureCascades;
     if (!cascades || !cascades.areClassifiersReady()) return;
     if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) {
