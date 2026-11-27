@@ -1,13 +1,12 @@
 /**
- * Smile Capture — Main Application Controller (Stages 2, 3 & 4 Integration)
+ * Smile Capture — Main Application Controller (Stages 2, 3, 4 & 5 Integration)
  *
  * Coordinates:
  *  - Stage 2: Webcam access via getUserMedia(), Start/Stop/Switch camera,
  *             mirrored preview, and user-friendly camera error handling.
  *  - Stage 3: OpenCV.js & Haar Cascade XML initialization status reporting.
  *  - Stage 4: Real-time face & smile detection loop lifecycle and UI state updates.
- *
- * No Stage 5 functionality (photo capture, gallery storage, or downloads) is included.
+ *  - Stage 5: Manual & auto-smile capture, Retake, View Gallery, Delete/Undo, and Download.
  */
 
 (() => {
@@ -19,11 +18,26 @@
   const videoEl = document.getElementById('camera-video');
   const previewContainerEl = document.getElementById('camera-preview');
   const overlayCanvasEl = document.getElementById('detection-overlay');
+  const capturedPreviewImgEl = document.getElementById('captured-preview-img');
+  const shutterFlashEl = document.getElementById('shutter-flash');
   const smileProgressRingEl = document.getElementById('smile-progress-ring');
 
   const startBtn = document.getElementById('start-camera-btn');
   const stopBtn = document.getElementById('stop-camera-btn');
   const switchBtn = document.getElementById('switch-camera-btn');
+
+  const autoSmilePanelInput = document.getElementById('auto-smile-panel');
+  const autoSmileCameraInput = document.getElementById('auto-smile-camera');
+  const autoModeBadgeEl = document.getElementById('auto-mode-badge');
+  const shutterBtn = document.getElementById('shutter-btn');
+  const retakeBtn = document.getElementById('retake-btn');
+  const viewGalleryBtn = document.getElementById('view-gallery-btn');
+  const downloadBtn = document.getElementById('download-btn');
+
+  const gallerySectionEl = document.getElementById('gallery-section');
+  const galleryStripEl = document.getElementById('gallery-strip');
+  const galleryCountEl = document.getElementById('gallery-count');
+  const undoBtn = document.getElementById('undo-btn');
 
   // Existing status UI elements across header, left panel, preview, and controls
   const headerStatusDotEl = document.getElementById('header-status-dot');
@@ -52,6 +66,7 @@
   const stateItemIdleEl = document.getElementById('state-item-idle');
   const stateItemFaceEl = document.getElementById('state-item-face');
   const stateItemSmileEl = document.getElementById('state-item-smile');
+  const stateItemCapturedEl = document.getElementById('state-item-captured');
   const stateItemErrorEl = document.getElementById('state-item-error');
 
   /* ------------------------------------------------------------------------
@@ -159,6 +174,11 @@
       '<circle cx="12.8" cy="8.2" r="1" fill="currentColor"/>' +
       '<path d="M6.8 11.8C7.6 13.3 8.8 14 10 14C11.2 14 12.4 13.3 13.2 11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
       '</svg>',
+    captured:
+      '<svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
+      '<circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>' +
+      '<path d="M6.5 10.2L8.9 12.6L13.6 7.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>',
     error:
       '<svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
       '<path d="M10 3.5L17 16H3L10 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
@@ -173,6 +193,8 @@
   let videoDevices = [];
   let isRequestingCamera = false;
   let requestCounter = 0;
+  let captureBannerUntil = 0;
+  let captureBannerTimerId = null;
 
   /* ------------------------------------------------------------------------
      3. UI SYNCHRONIZATION HELPERS
@@ -193,6 +215,9 @@
     if (stateItemIdleEl) stateItemIdleEl.classList.toggle('state-item--active', activeKey === 'idle');
     if (stateItemFaceEl) stateItemFaceEl.classList.toggle('state-item--active', activeKey === 'face');
     if (stateItemSmileEl) stateItemSmileEl.classList.toggle('state-item--active', activeKey === 'smile');
+    if (stateItemCapturedEl) {
+      stateItemCapturedEl.classList.toggle('state-item--active', activeKey === 'captured');
+    }
     if (stateItemErrorEl) stateItemErrorEl.classList.toggle('state-item--active', activeKey === 'error');
   }
 
@@ -352,13 +377,22 @@
      5. STAGE 4 (DETECTION STATE) UI UPDATES
      ------------------------------------------------------------------------ */
 
-  function handleDetectionStateChange({ state, smileFrameCount, requiredFrames }) {
+  function handleDetectionStateChange(info) {
+    const { state, smileFrameCount, requiredFrames } = info;
     if (!activeStream && state !== 'IDLE') return;
 
     const STATES = window.SmileCaptureDetection?.DETECTION_STATES;
     if (!STATES) return;
 
     updateSmileProgressUI(smileFrameCount, requiredFrames, Boolean(activeStream));
+
+    // Forward detection updates to Stage 5 automatic smile capture manager
+    window.SmileCaptureGallery?.handleDetectionUpdate(info);
+
+    // Keep temporary capture confirmation banner visible briefly without halting detection
+    if (Date.now() < captureBannerUntil && state !== STATES.IDLE) {
+      return;
+    }
 
     switch (state) {
       case STATES.IDLE:
@@ -408,6 +442,75 @@
         setActiveStateListItem('smile');
         break;
 
+      default:
+        break;
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     5B. STAGE 5 (CAPTURE FEEDBACK & AUTO-SMILE TOGGLE SYNC)
+     ------------------------------------------------------------------------ */
+
+  function syncAutoSmileControls(enabled) {
+    if (autoSmilePanelInput) autoSmilePanelInput.checked = enabled;
+    if (autoSmileCameraInput) autoSmileCameraInput.checked = enabled;
+    if (autoModeBadgeEl) {
+      autoModeBadgeEl.textContent = enabled ? 'Auto-Smile: On' : 'Auto-Smile: Off';
+    }
+  }
+
+  function showStatusNotice(pillClass, pillLabel, iconKey, message, activeItemKey, durationMs = 0) {
+    if (captureBannerTimerId !== null) {
+      window.clearTimeout(captureBannerTimerId);
+      captureBannerTimerId = null;
+    }
+
+    updatePill(overviewStatusPillEl, pillClass, pillLabel, iconKey);
+    updatePill(previewStatusPillEl, pillClass, pillLabel, iconKey);
+    if (overviewStatusDescEl) overviewStatusDescEl.textContent = message;
+    if (previewStatusMessageEl) previewStatusMessageEl.textContent = message;
+    if (activeItemKey) setActiveStateListItem(activeItemKey);
+
+    if (durationMs > 0) {
+      captureBannerUntil = Date.now() + durationMs;
+      captureBannerTimerId = window.setTimeout(() => {
+        captureBannerUntil = 0;
+        captureBannerTimerId = null;
+        if (!activeStream) {
+          setCameraUIState(CAMERA_STATES.OFF);
+        }
+      }, durationMs);
+    } else {
+      captureBannerUntil = 0;
+    }
+  }
+
+  function handleCaptureFeedback({ type, message }) {
+    switch (type) {
+      case 'captured':
+        showStatusNotice('state-pill--captured', 'Captured', 'captured', message, 'captured', 1800);
+        break;
+      case 'no-camera':
+        showStatusNotice('state-pill--error', 'Camera off', 'error', message, 'idle', 2000);
+        break;
+      case 'confirm-delete':
+        showStatusNotice('state-pill--error', 'Confirm delete', 'error', message, null, 2500);
+        break;
+      case 'deleted':
+        showStatusNotice('state-pill--idle', 'Deleted', 'idle', message, null, 2200);
+        break;
+      case 'restored':
+        showStatusNotice('state-pill--face-detected', 'Restored', 'ready', message, null, 1800);
+        break;
+      case 'downloaded':
+      case 'retake':
+        showStatusNotice('state-pill--face-detected', 'Ready', 'ready', message, null, 1600);
+        break;
+      case 'empty-gallery':
+      case 'no-selection':
+      case 'error':
+        showStatusNotice('state-pill--idle', 'Notice', 'idle', message, null, 1800);
+        break;
       default:
         break;
     }
@@ -654,6 +757,75 @@
       onStateChange: handleDetectionStateChange,
     });
   }
+
+  if (window.SmileCaptureGallery) {
+    const initialAuto = autoSmileCameraInput
+      ? autoSmileCameraInput.checked
+      : autoSmilePanelInput
+        ? autoSmilePanelInput.checked
+        : true;
+
+    syncAutoSmileControls(initialAuto);
+
+    window.SmileCaptureGallery.configure({
+      video: videoEl,
+      preview: previewContainerEl,
+      capturedPreviewImg: capturedPreviewImgEl,
+      shutterFlash: shutterFlashEl,
+      gallerySection: gallerySectionEl,
+      galleryStrip: galleryStripEl,
+      galleryCount: galleryCountEl,
+      downloadBtn,
+      undoBtn,
+      retakeBtn,
+      viewGalleryBtn,
+      initialAutoSmile: initialAuto,
+      isCameraLive: () => Boolean(activeStream),
+      isMirrored: () => currentFacingMode !== 'environment',
+      startCamera: () => startCamera({ facingMode: currentFacingMode }),
+      onCaptureFeedback: handleCaptureFeedback,
+      onAutoModeChange: syncAutoSmileControls,
+    });
+  }
+
+  if (shutterBtn) {
+    shutterBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.capturePhoto('manual');
+    });
+  }
+
+  if (retakeBtn) {
+    retakeBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.retakePhoto();
+    });
+  }
+
+  if (viewGalleryBtn) {
+    viewGalleryBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.viewGallery();
+    });
+  }
+
+  if (downloadBtn) {
+    downloadBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.downloadSelected();
+    });
+  }
+
+  if (undoBtn) {
+    undoBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.undoDelete();
+    });
+  }
+
+  [autoSmilePanelInput, autoSmileCameraInput].forEach((checkbox) => {
+    if (!checkbox) return;
+    checkbox.addEventListener('change', (event) => {
+      const enabled = Boolean(event.target.checked);
+      syncAutoSmileControls(enabled);
+      window.SmileCaptureGallery?.setAutoSmileEnabled(enabled);
+    });
+  });
 
   if (startBtn) {
     startBtn.addEventListener('click', () => {

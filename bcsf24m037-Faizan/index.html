@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="cascades.js" defer></script>
   <script src="detection.js" defer></script>
+  <script src="capture.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -103,7 +104,7 @@
               <span class="mode-title">Manual Capture Mode</span>
               <span class="mode-desc">Press the shutter button anytime for instant capture</span>
             </span>
-            <span class="mode-badge">Always Ready</span>
+            <span id="auto-mode-badge" class="mode-badge">Auto-Smile: On</span>
           </div>
         </div>
 
@@ -182,6 +183,8 @@
           <div id="camera-preview" class="camera-preview" role="region" aria-label="Camera preview viewfinder">
             <video id="camera-video" class="camera-video camera-video--mirrored" autoplay playsinline muted aria-label="Live camera video feed"></video>
             <canvas id="detection-overlay" class="detection-overlay" aria-hidden="true"></canvas>
+            <img id="captured-preview-img" class="captured-preview-img" alt="Selected captured selfie preview" hidden>
+            <div id="shutter-flash" class="shutter-flash" aria-hidden="true"></div>
 
             <!-- Corner framing reticles -->
             <span class="reticle reticle--tl" aria-hidden="true"></span>
@@ -269,7 +272,7 @@
             <span class="control-toggle-label">Auto-Smile</span>
           </label>
 
-          <button type="button" class="shutter-btn" aria-label="Take selfie manually">
+          <button type="button" id="shutter-btn" class="shutter-btn" aria-label="Take selfie manually">
             <span class="shutter-btn-inner" aria-hidden="true"></span>
           </button>
 
@@ -284,7 +287,7 @@
 
         <!-- D. CAPTURE CONTROLS -->
         <div class="capture-controls" role="group" aria-label="Capture actions">
-          <button type="button" class="action-btn action-btn--secondary">
+          <button type="button" id="retake-btn" class="action-btn action-btn--secondary">
             <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M4.5 9.5C4.8 6.4 7.4 4 10.5 4C13.8 4 16.5 6.7 16.5 10C16.5 13.3 13.8 16 10.5 16C8.3 16 6.4 14.8 5.4 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
               <path d="M3.5 6.2L4.3 9.8L7.9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -292,7 +295,7 @@
             <span>Retake</span>
           </button>
 
-          <button type="button" class="action-btn action-btn--secondary">
+          <button type="button" id="view-gallery-btn" class="action-btn action-btn--secondary">
             <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <rect x="3.5" y="3.5" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.7"/>
               <rect x="11" y="3.5" width="5.5" height="5.5" rx="1.4" stroke="currentColor" stroke-width="1.7"/>
@@ -302,7 +305,7 @@
             <span>View Gallery</span>
           </button>
 
-          <button type="button" class="action-btn action-btn--primary">
+          <button type="button" id="download-btn" class="action-btn action-btn--primary" disabled>
             <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
               <path d="M10 3.5V12.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
               <path d="M6.5 9.2L10 12.7L13.5 9.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
@@ -313,14 +316,14 @@
         </div>
 
         <!-- E. RECENT CAPTURES GALLERY -->
-        <section class="gallery-section" aria-labelledby="gallery-heading">
+        <section id="gallery-section" class="gallery-section" aria-labelledby="gallery-heading">
           <div class="gallery-header">
             <div class="gallery-title-group">
               <h2 id="gallery-heading" class="gallery-title">Recent Captures</h2>
-              <span class="gallery-count">4 photos</span>
+              <span id="gallery-count" class="gallery-count">0 photos</span>
             </div>
 
-            <button type="button" class="undo-btn" aria-label="Undo last capture deletion">
+            <button type="button" id="undo-btn" class="undo-btn" aria-label="Undo last capture deletion" disabled>
               <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <path d="M6.5 7.5H12.2C14.6 7.5 16.5 9.4 16.5 11.8C16.5 14.2 14.6 16 12.2 16H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                 <path d="M8.5 4.8L5.5 7.5L8.5 10.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
@@ -329,63 +332,8 @@
             </button>
           </div>
 
-          <div class="gallery-strip" role="list" aria-label="Captured selfie thumbnails">
-            <!-- Thumbnail 1: Visually distinct selected state -->
-            <article class="thumb-card thumb-card--selected" role="listitem">
-              <div class="thumb-visual thumb-visual--1" aria-label="Selected selfie capture from just now">
-                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.32"/>
-                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.32"/>
-                </svg>
-                <span class="thumb-selected-badge">Selected</span>
-                <span class="thumb-time">Just now</span>
-              </div>
-              <button type="button" class="thumb-delete-btn" aria-label="Delete selected capture from just now">
-                <span class="thumb-delete-visual" aria-hidden="true">×</span>
-              </button>
-            </article>
-
-            <!-- Thumbnail 2 -->
-            <article class="thumb-card" role="listitem">
-              <div class="thumb-visual thumb-visual--2" aria-label="Selfie capture from 1 minute ago">
-                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.28"/>
-                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.28"/>
-                </svg>
-                <span class="thumb-time">1m ago</span>
-              </div>
-              <button type="button" class="thumb-delete-btn" aria-label="Delete capture from 1 minute ago">
-                <span class="thumb-delete-visual" aria-hidden="true">×</span>
-              </button>
-            </article>
-
-            <!-- Thumbnail 3 -->
-            <article class="thumb-card" role="listitem">
-              <div class="thumb-visual thumb-visual--3" aria-label="Selfie capture from 3 minutes ago">
-                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.28"/>
-                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.28"/>
-                </svg>
-                <span class="thumb-time">3m ago</span>
-              </div>
-              <button type="button" class="thumb-delete-btn" aria-label="Delete capture from 3 minutes ago">
-                <span class="thumb-delete-visual" aria-hidden="true">×</span>
-              </button>
-            </article>
-
-            <!-- Thumbnail 4 -->
-            <article class="thumb-card" role="listitem">
-              <div class="thumb-visual thumb-visual--4" aria-label="Selfie capture from 6 minutes ago">
-                <svg class="thumb-portrait" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                  <circle cx="32" cy="24" r="11" fill="currentColor" fill-opacity="0.28"/>
-                  <path d="M14 54C16 42 23 37 32 37C41 37 48 42 50 54" fill="currentColor" fill-opacity="0.28"/>
-                </svg>
-                <span class="thumb-time">6m ago</span>
-              </div>
-              <button type="button" class="thumb-delete-btn" aria-label="Delete capture from 6 minutes ago">
-                <span class="thumb-delete-visual" aria-hidden="true">×</span>
-              </button>
-            </article>
+          <div id="gallery-strip" class="gallery-strip" role="list" aria-label="Captured selfie thumbnails">
+            <p class="gallery-empty">No captures yet. Start the camera and smile or press the shutter button.</p>
           </div>
         </section>
       </section>
