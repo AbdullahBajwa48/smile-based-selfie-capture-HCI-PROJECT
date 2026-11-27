@@ -1,112 +1,31 @@
-# Detection Spec Sheet — Offline Smile Pipeline
+# AI/ML Developer Output — bcsf24m010 Hamza
 
-**Project:** Smile Capture  
-**Reference script:** `smile_detection.py`  
-**Status:** Expression CNN (not Haar) decides the smile
+This file explains, in plain language, how each assigned task was done.
 
----
+## Tasks 1–2: Environment and webcam loop
 
-## 1. Why Haar was not enough
+A Python virtual environment was created and `opencv-python` was installed. The two OpenCV Haar files (`haarcascade_frontalface_default.xml` and `haarcascade_smile.xml`) were copied into `models/` so the project can run offline. A webcam loop was written that reads frames, converts them to grayscale, evens out lighting, and draws a box on the face.
 
-`haarcascade_smile.xml` fires on **teeth / an open mouth**, not on happiness. A grimace, talking, or an “O” mouth was labeled a smile.
+## Tasks 3–4: Mouth crop, smile check, and tuning
 
-The smile decision now uses OpenCV Zoo **YuNet** (face + 5 landmarks) and **MobileFaceNet FER** (7 expressions). An open mouth is usually **surprised**, not **happy**.
+Smile search was limited to the lower part of the face so eyes and background could not fake a smile. Parameters (`scaleFactor`, `minNeighbors`) were tested in bright light, dim light, with glasses, and while talking.
 
-Haar XML files remain in `models/` for the course handoff. They are **not** used at runtime for the capture decision.
+Haar still treated **teeth** and an **open mouth** as a smile (grimace / “O” face). After that, the Python reference script was upgraded to YuNet face detection plus a MobileFaceNet expression model. A frame counts as a smile only when the expression is **happy** with high confidence, not **surprised**.
 
----
+## Task 5: Frame-hold and cooldown
 
-## 2. Offline models
+A photo is saved only after **10** frames in a row are a real smile. After a save there is a **3 second** wait so the same smile does not dump many files. The saved JPEG has no boxes on it.
 
-| Role | File |
-|------|------|
-| Face + 5 landmarks | `models/face_detection_yunet_2023mar.onnx` |
-| Expression (7-class) | `models/facial_expression_recognition_mobilefacenet_2022july.onnx` |
-| Course Haar (unused at runtime) | `models/haarcascade_frontalface_default.xml` |
-| Course Haar (unused at runtime) | `models/haarcascade_smile.xml` |
+## Task 6: Handoff package
 
-FER labels: angry, disgust, fearful, **happy**, neutral, sad, **surprised**.
+Delivered in this folder:
 
----
+- `smile_detection.py` — run with `python smile_detection.py`, press Q to quit
+- `models/haarcascade_frontalface_default.xml`
+- `models/haarcascade_smile.xml`
+- `models/face_detection_yunet_2023mar.onnx`
+- `models/facial_expression_recognition_mobilefacenet_2022july.onnx`
+- `Detection_Spec_Sheet.md` — finalized numbers
+- `requirements.txt`
 
-## 3. Preprocessing
-
-| Step | Setting |
-|------|---------|
-| Preview | Horizontal flip (selfie) |
-| Face | YuNet, score **0.75**, largest face |
-| Align | Similarity warp of 5 landmarks to 112x112 FER template |
-| Color | BGR → RGB, `(x/255 - 0.5) / 0.5` |
-
----
-
-## 4. Finalized decision rules
-
-A frame is a smile only if **all** of these pass:
-
-| Gate | Value |
-|------|--------|
-| Top class | **happy** |
-| Happy probability | **≥ 0.58** |
-| Smoothed happy (EMA α=0.40) | **≥ 0.50** |
-| Surprised probability | **< 0.20** |
-| Mouth-corner width / face width | **≥ 0.26** |
-| Hold | **10 consecutive** passing frames |
-| Cooldown | **3.0 s** after each save |
-
-Saved file: un-boxed mirrored JPEG in `captures/`.
-
----
-
-## 5. What you will see
-
-| HUD | Meaning |
-|-----|---------|
-| Look at the camera | No face |
-| Face locked - smile | Neutral face |
-| Mouth open - not a smile | Talking / O-mouth / surprise |
-| Smile a bit more | Weak or unstable happy score |
-| Smile confirmed - hold | Counting 10/10 |
-| Captured | Photo written |
-| Saved - wait 3s | Cooldown |
-| Happy xx% | Live happy probability (smoothed) |
-
-Green mouth box = accepted. Red = rejected.
-
----
-
-## 6. How to run
-
-Close any old window (Q), then:
-
-```text
-venv\Scripts\activate
-python smile_detection.py
-```
-
-Smile and **hold still** until the bar fills. Do not keep the mouth in an “O”. Press **Q** to quit. The window stays open so you can take more than one photo.
-
----
-
-## 7. Layout
-
-```text
-Smile_detection_project/
-  smile_detection.py
-  Detection_Spec_Sheet.md
-  requirements.txt
-  models/
-    face_detection_yunet_2023mar.onnx
-    facial_expression_recognition_mobilefacenet_2022july.onnx
-    haarcascade_frontalface_default.xml
-    haarcascade_smile.xml
-  captures/
-```
-
----
-
-## 8. Limits
-
-- Needs a mostly frontal face.
-- A huge laugh that looks like surprise can be held back until the mouth settles into a smile.
-- Still not a 100% lab-grade emotion system; it is far more accurate than Haar on teeth vs smile.
+Web and Flutter teammates should read the root `spec_sheet_vFinal.md` for the numbers to copy into their apps (Haar pipeline). The Python demo uses the expression model so it does not snap on an open mouth.
