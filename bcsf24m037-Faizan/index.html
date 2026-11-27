@@ -6,6 +6,8 @@
   <meta name="description" content="Smile Capture — Offline smile-based selfie capture web application interface.">
   <title>Smile Capture — Automatic Selfie Studio</title>
   <link rel="stylesheet" href="style.css">
+  <script src="cascades.js" defer></script>
+  <script src="detection.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -60,14 +62,19 @@
           </div>
           <p id="overview-status-desc" class="status-overview-desc">Camera is off.</p>
 
-          <!-- Static visual frame counter bar (Stage 3 OpenCV integration target) -->
-          <div class="frame-meter" aria-label="Smile detection standby">
+          <!-- Visual progress bar for Stage 3 engine init & Stage 4 smile stability -->
+          <div class="frame-meter" aria-label="Detection engine and smile stability">
             <div class="frame-meter-header">
-              <span>Smile detection</span>
-              <span>Standby (Stage 3)</span>
+              <span id="cv-status-label">Detection engine</span>
+              <span id="cv-status-text">OpenCV loading...</span>
             </div>
-            <div class="frame-meter-track" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Smile detection progress">
-              <div class="frame-meter-fill"></div>
+            <div id="cv-progress-track" class="frame-meter-track" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="OpenCV and smile detection progress">
+              <div id="cv-progress-fill" class="frame-meter-fill"></div>
+            </div>
+            <div class="cv-readiness-chips" aria-label="Classifier initialization status">
+              <span id="chip-opencv" class="cv-chip">OpenCV</span>
+              <span id="chip-face-xml" class="cv-chip">Face XML</span>
+              <span id="chip-smile-xml" class="cv-chip">Smile XML</span>
             </div>
           </div>
         </div>
@@ -174,6 +181,7 @@
           <!-- Stage 2: Live <video> element mounts inside .camera-preview -->
           <div id="camera-preview" class="camera-preview" role="region" aria-label="Camera preview viewfinder">
             <video id="camera-video" class="camera-video camera-video--mirrored" autoplay playsinline muted aria-label="Live camera video feed"></video>
+            <canvas id="detection-overlay" class="detection-overlay" aria-hidden="true"></canvas>
 
             <!-- Corner framing reticles -->
             <span class="reticle reticle--tl" aria-hidden="true"></span>
@@ -193,7 +201,7 @@
             <!-- Circular Face Guide + Green Circular Progress Ring -->
             <div class="face-guide-container">
               <!-- CSS-only conic-gradient progress ring communicating smile progress -->
-              <div class="smile-progress-ring" aria-hidden="true"></div>
+              <div id="smile-progress-ring" class="smile-progress-ring" aria-hidden="true"></div>
               <div class="face-guide-circle">
                 <!-- Subtle placeholder face silhouette (hidden while video streams) -->
                 <svg class="face-silhouette" viewBox="0 0 120 140" fill="none" aria-hidden="true">

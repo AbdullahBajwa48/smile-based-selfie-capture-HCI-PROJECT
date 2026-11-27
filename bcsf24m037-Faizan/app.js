@@ -1,11 +1,13 @@
 /**
- * Smile Capture — Stage 2: Webcam Integration
+ * Smile Capture — Main Application Controller (Stages 2, 3 & 4 Integration)
  *
- * Handles live webcam access, mirrored video preview, Start/Stop/Switch controls,
- * status indicator updates, and user-friendly error handling using the browser's
- * MediaDevices getUserMedia() API.
+ * Coordinates:
+ *  - Stage 2: Webcam access via getUserMedia(), Start/Stop/Switch camera,
+ *             mirrored preview, and user-friendly camera error handling.
+ *  - Stage 3: OpenCV.js & Haar Cascade XML initialization status reporting.
+ *  - Stage 4: Real-time face & smile detection loop lifecycle and UI state updates.
  *
- * Stage 2 scope only: No OpenCV.js, face/smile detection, or gallery capture logic.
+ * No Stage 5 functionality (photo capture, gallery storage, or downloads) is included.
  */
 
 (() => {
@@ -16,6 +18,8 @@
      ------------------------------------------------------------------------ */
   const videoEl = document.getElementById('camera-video');
   const previewContainerEl = document.getElementById('camera-preview');
+  const overlayCanvasEl = document.getElementById('detection-overlay');
+  const smileProgressRingEl = document.getElementById('smile-progress-ring');
 
   const startBtn = document.getElementById('start-camera-btn');
   const stopBtn = document.getElementById('stop-camera-btn');
@@ -28,6 +32,14 @@
   const overviewStatusPillEl = document.getElementById('overview-status-pill');
   const overviewStatusDescEl = document.getElementById('overview-status-desc');
 
+  const cvStatusLabelEl = document.getElementById('cv-status-label');
+  const cvStatusTextEl = document.getElementById('cv-status-text');
+  const cvProgressTrackEl = document.getElementById('cv-progress-track');
+  const cvProgressFillEl = document.getElementById('cv-progress-fill');
+  const chipOpenCVEl = document.getElementById('chip-opencv');
+  const chipFaceXmlEl = document.getElementById('chip-face-xml');
+  const chipSmileXmlEl = document.getElementById('chip-smile-xml');
+
   const previewStatusDotEl = document.getElementById('preview-status-dot');
   const previewCameraLabelEl = document.getElementById('preview-camera-label');
   const previewSpecTagEl = document.getElementById('preview-spec-tag');
@@ -38,10 +50,12 @@
 
   const cameraIndicatorTextEl = document.getElementById('camera-indicator-text');
   const stateItemIdleEl = document.getElementById('state-item-idle');
+  const stateItemFaceEl = document.getElementById('state-item-face');
+  const stateItemSmileEl = document.getElementById('state-item-smile');
   const stateItemErrorEl = document.getElementById('state-item-error');
 
   /* ------------------------------------------------------------------------
-     2. CAMERA STATE & STATUS CONFIGURATION
+     2. CAMERA & DETECTION STATE CONFIGURATION
      ------------------------------------------------------------------------ */
   const CAMERA_STATES = {
     OFF: 'off',
@@ -52,7 +66,6 @@
     ERROR: 'error',
   };
 
-  // Exact status messages required for Stage 2, paired with existing pill & dot styles
   const STATUS_UI_CONFIG = {
     [CAMERA_STATES.OFF]: {
       message: 'Camera is off.',
@@ -86,7 +99,7 @@
       headerText: 'Camera Ready · Live',
       previewLabel: 'Camera Active',
       specLabel: 'Live',
-      guideHint: 'Live preview',
+      guideHint: 'Center face in circle',
       indicatorText: 'Live',
       activeListItem: 'idle',
     },
@@ -139,6 +152,13 @@
       '<path d="M4.5 7V5.5C4.5 4.95 4.95 4.5 5.5 4.5H7M13 4.5H14.5C15.05 4.5 15.5 4.95 15.5 5.5V7M15.5 13V14.5C15.5 15.05 15.05 15.5 14.5 15.5H13M7 15.5H5.5C4.95 15.5 4.5 15.05 4.5 14.5V13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
       '<circle cx="10" cy="10" r="2.2" fill="currentColor"/>' +
       '</svg>',
+    smile:
+      '<svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
+      '<circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>' +
+      '<circle cx="7.2" cy="8.2" r="1" fill="currentColor"/>' +
+      '<circle cx="12.8" cy="8.2" r="1" fill="currentColor"/>' +
+      '<path d="M6.8 11.8C7.6 13.3 8.8 14 10 14C11.2 14 12.4 13.3 13.2 11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>' +
+      '</svg>',
     error:
       '<svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
       '<path d="M10 3.5L17 16H3L10 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
@@ -148,7 +168,7 @@
   };
 
   let activeStream = null;
-  let currentFacingMode = 'user'; // Default to front-facing selfie camera
+  let currentFacingMode = 'user';
   let currentDeviceId = null;
   let videoDevices = [];
   let isRequestingCamera = false;
@@ -158,32 +178,47 @@
      3. UI SYNCHRONIZATION HELPERS
      ------------------------------------------------------------------------ */
 
-  /**
-   * Updates a status pill element with an accessible icon, label, and state class.
-   */
   function updatePill(pillEl, pillClass, label, iconKey) {
     if (!pillEl) return;
     pillEl.className = `state-pill ${pillClass}`;
     pillEl.innerHTML = `${PILL_ICONS[iconKey]}<span>${label}</span>`;
   }
 
-  /**
-   * Updates a status indicator dot color class.
-   */
   function updateStatusDot(dotEl, dotClass) {
     if (!dotEl) return;
     dotEl.className = `status-dot ${dotClass}`;
   }
 
-  /**
-   * Synchronizes video mirroring and lens labels based on front vs rear camera.
-   */
+  function setActiveStateListItem(activeKey) {
+    if (stateItemIdleEl) stateItemIdleEl.classList.toggle('state-item--active', activeKey === 'idle');
+    if (stateItemFaceEl) stateItemFaceEl.classList.toggle('state-item--active', activeKey === 'face');
+    if (stateItemSmileEl) stateItemSmileEl.classList.toggle('state-item--active', activeKey === 'smile');
+    if (stateItemErrorEl) stateItemErrorEl.classList.toggle('state-item--active', activeKey === 'error');
+  }
+
+  function updateSmileProgressUI(smileFrameCount, requiredFrames, showStability) {
+    const pct = requiredFrames > 0 ? Math.round((smileFrameCount / requiredFrames) * 100) : 0;
+    document.documentElement.style.setProperty('--smile-progress', `${pct}%`);
+    if (smileProgressRingEl) {
+      smileProgressRingEl.style.setProperty('--smile-progress', `${pct}%`);
+    }
+
+    if (showStability && window.SmileCaptureCascades?.areClassifiersReady()) {
+      if (cvStatusLabelEl) cvStatusLabelEl.textContent = 'Smile stability';
+      if (cvStatusTextEl) cvStatusTextEl.textContent = `${smileFrameCount} / ${requiredFrames} frames`;
+      if (cvProgressFillEl) cvProgressFillEl.style.width = `${pct}%`;
+      if (cvProgressTrackEl) cvProgressTrackEl.setAttribute('aria-valuenow', String(pct));
+    }
+  }
+
   function updateMirrorAndLensUI(isRunning) {
     const isFrontCamera = currentFacingMode !== 'environment';
 
     if (videoEl) {
       videoEl.classList.toggle('camera-video--mirrored', isFrontCamera);
     }
+
+    window.SmileCaptureDetection?.setMirrored(isFrontCamera);
 
     if (!isRunning) return;
 
@@ -206,9 +241,6 @@
     }
   }
 
-  /**
-   * Updates all existing status indicators, buttons, and preview classes.
-   */
   function setCameraUIState(state, customHint) {
     const config = STATUS_UI_CONFIG[state] || STATUS_UI_CONFIG[CAMERA_STATES.ERROR];
     const isRunning = state === CAMERA_STATES.RUNNING;
@@ -241,12 +273,8 @@
       previewContainerEl.classList.toggle('is-live', isRunning);
     }
 
-    if (stateItemIdleEl && stateItemErrorEl) {
-      stateItemIdleEl.classList.toggle('state-item--active', config.activeListItem === 'idle');
-      stateItemErrorEl.classList.toggle('state-item--active', config.activeListItem === 'error');
-    }
+    setActiveStateListItem(config.activeListItem);
 
-    // Button enabled/disabled states
     if (startBtn) startBtn.disabled = isRunning || isRequesting;
     if (stopBtn) stopBtn.disabled = !isRunning && !isRequesting;
     if (switchBtn) {
@@ -259,17 +287,139 @@
           : 'Start the camera to switch lenses';
     }
 
+    if (!isRunning) {
+      updateSmileProgressUI(0, 6, Boolean(activeStream));
+    }
+
     updateMirrorAndLensUI(isRunning);
   }
 
   /* ------------------------------------------------------------------------
-     4. MEDIA STREAM MANAGEMENT
+     4. STAGE 3 (OPENCV & CASCADE INITIALIZATION) UI UPDATES
      ------------------------------------------------------------------------ */
 
-  /**
-   * Stops every media track on the active stream and detaches the video element.
-   */
+  function setChipState(chipEl, state) {
+    if (!chipEl) return;
+    chipEl.classList.toggle('cv-chip--ready', state === 'ready');
+    chipEl.classList.toggle('cv-chip--error', state === 'error');
+  }
+
+  function handleCascadeStatus(status) {
+    const isFailed = status.step === 'failed';
+    const isReady = status.step === 'ready';
+
+    if (cvStatusLabelEl) {
+      cvStatusLabelEl.textContent = isReady ? 'Smile stability' : 'Detection engine';
+    }
+
+    if (cvStatusTextEl) {
+      cvStatusTextEl.textContent = isReady ? 'Classifiers ready · 0 / 6' : status.message;
+    }
+
+    if (cvProgressFillEl) {
+      cvProgressFillEl.style.width = isReady ? '0%' : `${status.progress || 0}%`;
+    }
+
+    if (cvProgressTrackEl) {
+      cvProgressTrackEl.setAttribute('aria-valuenow', String(isReady ? 0 : status.progress || 0));
+    }
+
+    setChipState(chipOpenCVEl, status.opencvReady ? 'ready' : isFailed ? 'error' : 'pending');
+    setChipState(
+      chipFaceXmlEl,
+      status.faceReady ? 'ready' : isFailed && status.opencvReady && !status.faceReady ? 'error' : 'pending'
+    );
+    setChipState(
+      chipSmileXmlEl,
+      status.smileReady
+        ? 'ready'
+        : isFailed && status.opencvReady && status.faceReady && !status.smileReady
+          ? 'error'
+          : 'pending'
+    );
+
+    if (isFailed && status.detail) {
+      if (cvStatusTextEl) cvStatusTextEl.textContent = `${status.message} ${status.detail}`;
+    }
+
+    // If camera was already started while OpenCV was still loading, begin detection now
+    if (isReady && activeStream) {
+      window.SmileCaptureDetection?.startDetection();
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     5. STAGE 4 (DETECTION STATE) UI UPDATES
+     ------------------------------------------------------------------------ */
+
+  function handleDetectionStateChange({ state, smileFrameCount, requiredFrames }) {
+    if (!activeStream && state !== 'IDLE') return;
+
+    const STATES = window.SmileCaptureDetection?.DETECTION_STATES;
+    if (!STATES) return;
+
+    updateSmileProgressUI(smileFrameCount, requiredFrames, Boolean(activeStream));
+
+    switch (state) {
+      case STATES.IDLE:
+        // Only reset to Camera is off if stream is actually stopped
+        if (!activeStream && !isRequestingCamera) {
+          setCameraUIState(CAMERA_STATES.OFF);
+        }
+        break;
+
+      case STATES.CAMERA_READY:
+        updatePill(overviewStatusPillEl, 'state-pill--idle', 'Camera ready', 'ready');
+        updatePill(previewStatusPillEl, 'state-pill--idle', 'Camera ready', 'ready');
+        if (overviewStatusDescEl) overviewStatusDescEl.textContent = 'Camera ready · Awaiting face.';
+        if (previewStatusMessageEl) previewStatusMessageEl.textContent = 'Camera ready · Awaiting face.';
+        setActiveStateListItem('idle');
+        break;
+
+      case STATES.FACE_DETECTED:
+        updatePill(overviewStatusPillEl, 'state-pill--face-detected', 'Face detected', 'ready');
+        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Face detected', 'ready');
+        if (overviewStatusDescEl) overviewStatusDescEl.textContent = 'Good lighting · Face centered.';
+        if (previewStatusMessageEl) previewStatusMessageEl.textContent = 'Good lighting · Face centered.';
+        setActiveStateListItem('face');
+        break;
+
+      case STATES.SMILE_DETECTED:
+        updatePill(overviewStatusPillEl, 'state-pill--face-detected', 'Smile detected', 'smile');
+        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Smile detected', 'smile');
+        if (overviewStatusDescEl) {
+          overviewStatusDescEl.textContent = `Hold smile · ${smileFrameCount} / ${requiredFrames} frames.`;
+        }
+        if (previewStatusMessageEl) {
+          previewStatusMessageEl.textContent = `Hold smile · ${smileFrameCount} / ${requiredFrames} frames.`;
+        }
+        setActiveStateListItem('face');
+        break;
+
+      case STATES.SMILE_LOCKED:
+        updatePill(overviewStatusPillEl, 'state-pill--smile-locked', 'Smile locked', 'smile');
+        updatePill(previewStatusPillEl, 'state-pill--smile-locked', 'Smile locked', 'smile');
+        if (overviewStatusDescEl) {
+          overviewStatusDescEl.textContent = 'Smile locked · Detection sustained.';
+        }
+        if (previewStatusMessageEl) {
+          previewStatusMessageEl.textContent = 'Smile locked · Detection sustained.';
+        }
+        setActiveStateListItem('smile');
+        break;
+
+      default:
+        break;
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     6. STAGE 2 WEBCAM STREAM MANAGEMENT
+     ------------------------------------------------------------------------ */
+
   function releaseActiveStream() {
+    window.SmileCaptureDetection?.stopDetection();
+
     if (activeStream) {
       activeStream.getTracks().forEach((track) => {
         track.onended = null;
@@ -283,9 +433,6 @@
     }
   }
 
-  /**
-   * Queries available video input devices so Switch Camera only enables when supported.
-   */
   async function refreshVideoDevices() {
     if (!navigator.mediaDevices?.enumerateDevices) {
       videoDevices = [];
@@ -300,9 +447,6 @@
     }
   }
 
-  /**
-   * Maps browser getUserMedia DOMException errors to beginner-friendly Stage 2 states.
-   */
   function handleCameraError(error) {
     const errorName = error?.name || '';
 
@@ -348,9 +492,6 @@
     }
   }
 
-  /**
-   * Builds video-only MediaStreamConstraints without requesting audio/microphone.
-   */
   function buildVideoConstraints({ deviceId = null, facingMode = 'user', exactFacing = false } = {}) {
     if (deviceId) {
       return {
@@ -367,13 +508,9 @@
     };
   }
 
-  /**
-   * Requests webcam stream and attaches it to the live <video> preview.
-   */
   async function startCamera(options = {}) {
     if (isRequestingCamera) return;
 
-    // Verify secure context (HTTPS or localhost) and MediaDevices API support
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       setCameraUIState(
         CAMERA_STATES.ERROR,
@@ -387,7 +524,6 @@
     isRequestingCamera = true;
     const thisRequestId = ++requestCounter;
 
-    // Stop any previous stream before opening a new one (prevents hardware locks/leaks)
     releaseActiveStream();
     setCameraUIState(CAMERA_STATES.REQUESTING);
 
@@ -396,7 +532,6 @@
       const constraints = buildVideoConstraints({ deviceId, facingMode, exactFacing });
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err) {
-      // If front-camera preference is overconstrained on a desktop webcam, fall back safely
       if (
         (err?.name === 'OverconstrainedError' || err?.name === 'ConstraintNotSatisfiedError') &&
         !exactFacing &&
@@ -420,7 +555,6 @@
       }
     }
 
-    // If user clicked Stop while the permission prompt was pending, release immediately
     if (thisRequestId !== requestCounter) {
       stream.getTracks().forEach((track) => track.stop());
       isRequestingCamera = false;
@@ -440,7 +574,6 @@
         currentFacingMode = facingMode;
       }
 
-      // Handle external camera disconnect or permission revocation
       videoTrack.onended = () => {
         if (activeStream === stream) {
           releaseActiveStream();
@@ -454,28 +587,27 @@
       try {
         await videoEl.play();
       } catch {
-        // Autoplay with muted/playsinline may already be active; ignore play interruption
+        // Ignore play interruption if stream stops immediately
       }
     }
 
     await refreshVideoDevices();
     isRequestingCamera = false;
     setCameraUIState(CAMERA_STATES.RUNNING);
+
+    // Start Stage 4 detection loop if Stage 3 classifiers are ready
+    if (window.SmileCaptureCascades?.areClassifiersReady()) {
+      window.SmileCaptureDetection?.startDetection();
+    }
   }
 
-  /**
-   * Stops the active camera stream and resets UI to off state.
-   */
   function stopCamera() {
-    requestCounter += 1; // Cancel any pending getUserMedia request
+    requestCounter += 1;
     isRequestingCamera = false;
     releaseActiveStream();
     setCameraUIState(CAMERA_STATES.OFF);
   }
 
-  /**
-   * Switches between front and rear cameras (or cycles available video devices).
-   */
   async function switchCamera() {
     if (isRequestingCamera || !activeStream) return;
 
@@ -486,8 +618,6 @@
     }
 
     const nextFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
-
-    // Pick next camera device from enumerated video inputs
     const currentIndex = videoDevices.findIndex((d) => d.deviceId === currentDeviceId);
     const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % videoDevices.length : 0;
     const nextDevice = videoDevices[nextIndex];
@@ -495,7 +625,6 @@
     const previousFacingMode = currentFacingMode;
     currentFacingMode = nextFacingMode;
 
-    // Infer facing mode from device label when available (helps mirror rear cameras accurately)
     const label = (nextDevice?.label || '').toLowerCase();
     if (label.includes('back') || label.includes('rear') || label.includes('environment')) {
       currentFacingMode = 'environment';
@@ -509,15 +638,23 @@
       exactFacing: !nextDevice?.deviceId,
     });
 
-    // If switching failed to start a stream, preserve previous facing preference
     if (!activeStream) {
       currentFacingMode = previousFacingMode;
     }
   }
 
   /* ------------------------------------------------------------------------
-     5. EVENT LISTENERS & INITIALIZATION
+     7. INITIALIZATION & EVENT LISTENERS
      ------------------------------------------------------------------------ */
+  if (window.SmileCaptureDetection) {
+    window.SmileCaptureDetection.configure({
+      video: videoEl,
+      preview: previewContainerEl,
+      overlayCanvas: overlayCanvasEl,
+      onStateChange: handleDetectionStateChange,
+    });
+  }
+
   if (startBtn) {
     startBtn.addEventListener('click', () => {
       startCamera({ facingMode: currentFacingMode });
@@ -532,7 +669,6 @@
     switchBtn.addEventListener('click', switchCamera);
   }
 
-  // Update available camera list if a USB webcam is plugged/unplugged
   if (navigator.mediaDevices?.addEventListener) {
     navigator.mediaDevices.addEventListener('devicechange', async () => {
       await refreshVideoDevices();
@@ -542,10 +678,14 @@
     });
   }
 
-  // Ensure camera hardware is released when leaving or refreshing the page
   window.addEventListener('pagehide', releaseActiveStream);
   window.addEventListener('beforeunload', releaseActiveStream);
 
-  // Initialize Stage 2 UI in the "Camera is off." state
+  // Initialize Stage 2 UI and begin Stage 3 OpenCV + Haar Cascade loading
   setCameraUIState(CAMERA_STATES.OFF);
+  if (window.SmileCaptureCascades) {
+    window.SmileCaptureCascades.initialize(handleCascadeStatus).catch(() => {
+      // Failure status is already reported cleanly via handleCascadeStatus
+    });
+  }
 })();
