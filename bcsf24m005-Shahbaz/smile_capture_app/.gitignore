@@ -39,7 +39,11 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
-# Android Studio will place build artifacts here
+# Android Studio / Gradle local artifacts
+/android/.gradle/
+/android/local.properties
+/android/key.properties
+*.jks
 /android/app/debug
 /android/app/profile
 /android/app/release
