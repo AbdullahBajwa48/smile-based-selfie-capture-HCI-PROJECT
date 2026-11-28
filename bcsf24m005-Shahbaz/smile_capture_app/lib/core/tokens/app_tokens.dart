@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Core design tokens aligned with the Smile Capture Figma handoff.
 abstract final class AppColors {
