@@ -10,9 +10,14 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
     required this.panel,
     required this.surface,
     required this.surfaceElevated,
+    required this.stripBackground,
+    required this.thumbnailInactive,
+    required this.guidanceBackground,
+    required this.overlayPill,
     required this.brand,
     required this.brandDeep,
     required this.brandSoft,
+    required this.ringFill,
     required this.inkOnBrand,
     required this.textPrimary,
     required this.textMuted,
@@ -21,6 +26,7 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
     required this.danger,
     required this.dangerSoft,
     required this.borderSubtle,
+    required this.borderContainer,
     required this.overlayScrim,
   });
 
@@ -28,9 +34,14 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
   final Color panel;
   final Color surface;
   final Color surfaceElevated;
+  final Color stripBackground;
+  final Color thumbnailInactive;
+  final Color guidanceBackground;
+  final Color overlayPill;
   final Color brand;
   final Color brandDeep;
   final Color brandSoft;
+  final Color ringFill;
   final Color inkOnBrand;
   final Color textPrimary;
   final Color textMuted;
@@ -39,6 +50,7 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
   final Color danger;
   final Color dangerSoft;
   final Color borderSubtle;
+  final Color borderContainer;
   final Color overlayScrim;
 
   static const dark = SmileTokens(
@@ -46,9 +58,14 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
     panel: AppColors.panel,
     surface: AppColors.surface,
     surfaceElevated: AppColors.surfaceElevated,
+    stripBackground: AppColors.stripBackground,
+    thumbnailInactive: AppColors.thumbnailInactive,
+    guidanceBackground: AppColors.guidanceBackground,
+    overlayPill: AppColors.overlayPill,
     brand: AppColors.brand,
     brandDeep: AppColors.brandDeep,
     brandSoft: AppColors.brandSoft,
+    ringFill: AppColors.ringFill,
     inkOnBrand: AppColors.inkOnBrand,
     textPrimary: AppColors.textPrimary,
     textMuted: AppColors.textMuted,
@@ -57,6 +74,7 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
     danger: AppColors.danger,
     dangerSoft: AppColors.dangerSoft,
     borderSubtle: AppColors.borderSubtle,
+    borderContainer: AppColors.borderContainer,
     overlayScrim: AppColors.overlayScrim,
   );
 
@@ -66,9 +84,14 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
     Color? panel,
     Color? surface,
     Color? surfaceElevated,
+    Color? stripBackground,
+    Color? thumbnailInactive,
+    Color? guidanceBackground,
+    Color? overlayPill,
     Color? brand,
     Color? brandDeep,
     Color? brandSoft,
+    Color? ringFill,
     Color? inkOnBrand,
     Color? textPrimary,
     Color? textMuted,
@@ -77,6 +100,7 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
     Color? danger,
     Color? dangerSoft,
     Color? borderSubtle,
+    Color? borderContainer,
     Color? overlayScrim,
   }) {
     return SmileTokens(
@@ -84,9 +108,14 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
       panel: panel ?? this.panel,
       surface: surface ?? this.surface,
       surfaceElevated: surfaceElevated ?? this.surfaceElevated,
+      stripBackground: stripBackground ?? this.stripBackground,
+      thumbnailInactive: thumbnailInactive ?? this.thumbnailInactive,
+      guidanceBackground: guidanceBackground ?? this.guidanceBackground,
+      overlayPill: overlayPill ?? this.overlayPill,
       brand: brand ?? this.brand,
       brandDeep: brandDeep ?? this.brandDeep,
       brandSoft: brandSoft ?? this.brandSoft,
+      ringFill: ringFill ?? this.ringFill,
       inkOnBrand: inkOnBrand ?? this.inkOnBrand,
       textPrimary: textPrimary ?? this.textPrimary,
       textMuted: textMuted ?? this.textMuted,
@@ -95,6 +124,7 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
       danger: danger ?? this.danger,
       dangerSoft: dangerSoft ?? this.dangerSoft,
       borderSubtle: borderSubtle ?? this.borderSubtle,
+      borderContainer: borderContainer ?? this.borderContainer,
       overlayScrim: overlayScrim ?? this.overlayScrim,
     );
   }
@@ -107,9 +137,16 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
       panel: Color.lerp(panel, other.panel, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
       surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
+      stripBackground: Color.lerp(stripBackground, other.stripBackground, t)!,
+      thumbnailInactive:
+          Color.lerp(thumbnailInactive, other.thumbnailInactive, t)!,
+      guidanceBackground:
+          Color.lerp(guidanceBackground, other.guidanceBackground, t)!,
+      overlayPill: Color.lerp(overlayPill, other.overlayPill, t)!,
       brand: Color.lerp(brand, other.brand, t)!,
       brandDeep: Color.lerp(brandDeep, other.brandDeep, t)!,
       brandSoft: Color.lerp(brandSoft, other.brandSoft, t)!,
+      ringFill: Color.lerp(ringFill, other.ringFill, t)!,
       inkOnBrand: Color.lerp(inkOnBrand, other.inkOnBrand, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textMuted: Color.lerp(textMuted, other.textMuted, t)!,
@@ -118,6 +155,7 @@ class SmileTokens extends ThemeExtension<SmileTokens> {
       danger: Color.lerp(danger, other.danger, t)!,
       dangerSoft: Color.lerp(dangerSoft, other.dangerSoft, t)!,
       borderSubtle: Color.lerp(borderSubtle, other.borderSubtle, t)!,
+      borderContainer: Color.lerp(borderContainer, other.borderContainer, t)!,
       overlayScrim: Color.lerp(overlayScrim, other.overlayScrim, t)!,
     );
   }
@@ -142,28 +180,18 @@ abstract final class AppTheme {
         onSurface: t.textPrimary,
         error: t.danger,
       ),
-      textTheme: TextTheme(
-        headlineSmall: TextStyle(
-          color: t.textPrimary,
-          fontSize: 21,
-          fontWeight: FontWeight.w600,
-          letterSpacing: -0.2,
-        ),
+      textTheme: const TextTheme(
+        headlineMedium: AppTypography.h1,
+        headlineSmall: AppTypography.screenTitle,
         titleMedium: TextStyle(
-          color: t.textPrimary,
+          color: AppColors.textPrimary,
           fontSize: 16,
           fontWeight: FontWeight.w600,
         ),
-        bodyMedium: TextStyle(
-          color: t.textPrimary,
-          fontSize: 14,
-          fontWeight: FontWeight.w400,
-        ),
-        labelMedium: TextStyle(
-          color: t.textMuted,
-          fontSize: 12,
-          fontWeight: FontWeight.w500,
-        ),
+        bodyMedium: AppTypography.body,
+        labelLarge: AppTypography.buttonLabel,
+        labelMedium: AppTypography.label,
+        labelSmall: AppTypography.caption,
       ),
       extensions: const [SmileTokens.dark],
     );
