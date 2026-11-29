@@ -76,7 +76,7 @@ class RecentCapturesStrip extends StatelessWidget {
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: shots.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 7),
+                      separatorBuilder: (_, _) => const SizedBox(width: 7),
                       itemBuilder: (context, index) {
                         final shot = shots[index];
                         final isSelected = selectedIndex == index;
@@ -152,7 +152,7 @@ class _ShotThumbnailTile extends StatelessWidget {
                     ? Image.file(
                         file,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Icon(
+                        errorBuilder: (_, _, _) => Icon(
                           Icons.person_rounded,
                           size: 18,
                           color: tokens.surface,
