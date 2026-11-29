@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:vibration/vibration.dart';
 
 import '../../../core/di/providers.dart';
+import '../../../core/widgets/recent_captures_strip.dart';
 import '../data/camera_service.dart';
 import '../data/gallery_service.dart';
 import '../domain/camera_frame.dart';
@@ -27,8 +29,8 @@ class CaptureState {
       progress: 0.0,
       shouldCapture: false,
     ),
-    this.lastCapturedPath,
-    this.savedToGallery = false,
+    this.recentCaptures = const [],
+    this.selectedShotIndex,
     this.capturedCount = 0,
     this.errorMessage,
   });
@@ -41,10 +43,24 @@ class CaptureState {
   final bool autoSmileEnabled;
   final bool flashVisible;
   final TriggerTick tick;
-  final String? lastCapturedPath;
-  final bool savedToGallery;
+  final List<CapturedShot> recentCaptures;
+  final int? selectedShotIndex;
   final int capturedCount;
   final String? errorMessage;
+
+  CapturedShot? get selectedShot {
+    final index = selectedShotIndex;
+    if (index == null || index < 0 || index >= recentCaptures.length) {
+      return null;
+    }
+    return recentCaptures[index];
+  }
+
+  String? get lastCapturedPath =>
+      recentCaptures.isEmpty ? null : recentCaptures.last.path;
+
+  bool get savedToGallery =>
+      recentCaptures.isEmpty ? false : recentCaptures.last.savedToGallery;
 
   CaptureState copyWith({
     bool? isCameraReady,
@@ -55,8 +71,9 @@ class CaptureState {
     bool? autoSmileEnabled,
     bool? flashVisible,
     TriggerTick? tick,
-    String? lastCapturedPath,
-    bool? savedToGallery,
+    List<CapturedShot>? recentCaptures,
+    int? selectedShotIndex,
+    bool clearSelectedShot = false,
     int? capturedCount,
     String? errorMessage,
     bool clearError = false,
@@ -70,8 +87,10 @@ class CaptureState {
       autoSmileEnabled: autoSmileEnabled ?? this.autoSmileEnabled,
       flashVisible: flashVisible ?? this.flashVisible,
       tick: tick ?? this.tick,
-      lastCapturedPath: lastCapturedPath ?? this.lastCapturedPath,
-      savedToGallery: savedToGallery ?? this.savedToGallery,
+      recentCaptures: recentCaptures ?? this.recentCaptures,
+      selectedShotIndex: clearSelectedShot
+          ? null
+          : (selectedShotIndex ?? this.selectedShotIndex),
       capturedCount: capturedCount ?? this.capturedCount,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -84,7 +103,7 @@ final captureControllerProvider =
 );
 
 /// Coordinates the camera stream, detector inference, [SmileTrigger],
-/// haptic/flash shutter feedback, and gallery saving.
+/// haptic/flash shutter feedback, recent captures strip, and gallery saving.
 class CaptureController extends Notifier<CaptureState> {
   late final CameraService _cameraService;
   late final SmileDetector _detector;
@@ -93,6 +112,7 @@ class CaptureController extends Notifier<CaptureState> {
 
   bool _analyzingFrame = false;
   bool _disposed = false;
+  int _nextShotNumber = 1;
   Timer? _flashTimer;
   Timer? _cooldownTimer;
 
@@ -135,7 +155,7 @@ class CaptureController extends Notifier<CaptureState> {
     } catch (e) {
       if (_disposed) return;
       state = state.copyWith(
-        errorMessage: 'Camera or detector failed to initialize: $e',
+        errorMessage: 'Camera permission or device unavailable: $e',
       );
     }
   }
@@ -185,8 +205,8 @@ class CaptureController extends Notifier<CaptureState> {
     }
   }
 
-  void toggleAutoSmile() {
-    final next = !state.autoSmileEnabled;
+  void toggleAutoSmile([bool? value]) {
+    final next = value ?? !state.autoSmileEnabled;
     _trigger.resetHold();
     state = state.copyWith(
       autoSmileEnabled: next,
@@ -197,6 +217,75 @@ class CaptureController extends Notifier<CaptureState> {
         shouldCapture: false,
       ),
     );
+  }
+
+  void selectShot(int index) {
+    if (index < 0 || index >= state.recentCaptures.length) return;
+    state = state.copyWith(selectedShotIndex: index);
+  }
+
+  /// Removes the selected (or most recent) shot and resets detector hold so
+  /// the user can immediately frame a retake.
+  Future<void> retake() async {
+    _trigger.resetHold();
+    _cooldownTimer?.cancel();
+
+    final list = List<CapturedShot>.from(state.recentCaptures);
+    int? removeIndex = state.selectedShotIndex;
+    if (removeIndex != null &&
+        removeIndex >= 0 &&
+        removeIndex < list.length) {
+      final removed = list.removeAt(removeIndex);
+      _deleteTempFile(removed.path);
+    }
+
+    final int? nextIndex = list.isEmpty ? null : list.length - 1;
+    state = state.copyWith(
+      recentCaptures: list,
+      selectedShotIndex: nextIndex,
+      clearSelectedShot: nextIndex == null,
+      clearError: true,
+      tick: TriggerTick(
+        phase: state.autoSmileEnabled ? TriggerPhase.noFace : TriggerPhase.idle,
+        holdCount: 0,
+        progress: 0.0,
+        shouldCapture: false,
+      ),
+    );
+    await _startStream();
+  }
+
+  /// Removes the latest captured shot from the session thumbnail strip.
+  void undoLastCapture() {
+    if (state.recentCaptures.isEmpty) return;
+    final list = List<CapturedShot>.from(state.recentCaptures);
+    final removed = list.removeLast();
+    _deleteTempFile(removed.path);
+
+    int? nextSelected = state.selectedShotIndex;
+    if (list.isEmpty) {
+      nextSelected = null;
+    } else if (nextSelected == null || nextSelected >= list.length) {
+      nextSelected = list.length - 1;
+    }
+
+    state = state.copyWith(
+      recentCaptures: list,
+      selectedShotIndex: nextSelected,
+      clearSelectedShot: nextSelected == null,
+      clearError: true,
+    );
+  }
+
+  Future<void> openGallery() async {
+    try {
+      await _galleryService.openGallery();
+    } catch (e) {
+      if (_disposed) return;
+      state = state.copyWith(
+        errorMessage: 'Unable to open device gallery: $e',
+      );
+    }
   }
 
   Future<void> flipCamera() async {
@@ -247,10 +336,17 @@ class CaptureController extends Notifier<CaptureState> {
       if (_disposed) return null;
       _startCooldownRefreshTimer();
 
+      final newShot = CapturedShot(
+        path: photo.path,
+        label: 'Shot ${_nextShotNumber++}',
+        savedToGallery: saved,
+      );
+      final updatedShots = [...state.recentCaptures, newShot];
+
       state = state.copyWith(
         isCapturing: false,
-        lastCapturedPath: photo.path,
-        savedToGallery: saved,
+        recentCaptures: updatedShots,
+        selectedShotIndex: updatedShots.length - 1,
         capturedCount: state.capturedCount + 1,
         errorMessage: saveError,
         tick: TriggerTick(
@@ -270,6 +366,17 @@ class CaptureController extends Notifier<CaptureState> {
       );
       await _startStream();
       return null;
+    }
+  }
+
+  void _deleteTempFile(String path) {
+    try {
+      final file = File(path);
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (_) {
+      // Ignore temporary cache cleanup failures.
     }
   }
 

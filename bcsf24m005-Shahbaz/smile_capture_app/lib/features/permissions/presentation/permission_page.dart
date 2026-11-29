@@ -6,6 +6,8 @@ import '../../../core/di/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/tokens/app_tokens.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_header.dart';
+import '../../../core/widgets/status_banner.dart';
 
 /// Requests offline camera permission and initializes the front camera
 /// before routing to the live capture screen.
@@ -43,7 +45,7 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Camera access is needed to detect your smile offline.\n($e)';
+        _error = 'Camera permission denied or device unavailable.\n($e)';
       });
     }
   }
@@ -53,95 +55,118 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
     final tokens = context.tokens;
 
     return Scaffold(
+      backgroundColor: tokens.background,
       body: SafeArea(
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Container(
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                decoration: BoxDecoration(
-                  color: tokens.panel,
-                  borderRadius: BorderRadius.circular(AppRadius.lg),
-                  border: Border.all(color: tokens.borderSubtle),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 68,
-                      height: 68,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.inset,
+            vertical: AppSpacing.sm + 4,
+          ),
+          child: Column(
+            children: [
+              SmileAppHeader(
+                statusLabel: _error != null ? 'Camera error' : 'Initializing',
+                statusTone:
+                    _error != null ? StatusPillTone.error : StatusPillTone.idle,
+              ),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Container(
+                      padding: const EdgeInsets.all(AppSpacing.lg),
                       decoration: BoxDecoration(
-                        color: tokens.brandSoft,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: tokens.brand, width: 1.5),
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(AppRadius.lg),
+                        border: Border.all(
+                          color: tokens.borderContainer.withValues(alpha: 0.45),
+                        ),
                       ),
-                      child: Icon(
-                        Icons.camera_front_rounded,
-                        size: 32,
-                        color: tokens.brand,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    Text(
-                      'Smile Capture',
-                      style: Theme.of(context).textTheme.headlineSmall,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      'Everything runs 100% offline on your phone. '
-                      'Allow camera access to start hands-free smile selfies.',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: tokens.textMuted,
-                          ),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    if (_loading) ...[
-                      CircularProgressIndicator(color: tokens.brand),
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        'Opening front camera...',
-                        style: Theme.of(context).textTheme.labelMedium,
-                      ),
-                    ] else ...[
-                      if (_error != null) ...[
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(AppSpacing.md),
-                          margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                          decoration: BoxDecoration(
-                            color: tokens.dangerSoft,
-                            borderRadius: BorderRadius.circular(AppRadius.md),
-                            border: Border.all(
-                              color: tokens.danger.withValues(alpha: 0.5),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 84,
+                            height: 84,
+                            decoration: BoxDecoration(
+                              color: tokens.ringFill,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: tokens.brand,
+                                width: AppSizing.shutterStroke,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.camera_front_rounded,
+                              size: 36,
+                              color: tokens.brand,
                             ),
                           ),
-                          child: Text(
-                            _error!,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(color: tokens.danger),
+                          const SizedBox(height: AppSpacing.lg),
+                          Text(
+                            'Hands-Free Smile Selfies',
+                            style: AppTypography.screenTitle,
                             textAlign: TextAlign.center,
                           ),
-                        ),
-                      ],
-                      SizedBox(
-                        width: double.infinity,
-                        child: AppButton(
-                          label: 'Allow Camera Access',
-                          icon: Icons.videocam_rounded,
-                          onPressed: _requestAndOpenCamera,
-                        ),
+                          const SizedBox(height: AppSpacing.sm),
+                          Text(
+                            'Everything runs 100% offline on your phone. '
+                            'Allow camera access to start smile detection.',
+                            style: AppTypography.body.copyWith(
+                              color: tokens.textMuted,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
+                          if (_loading) ...[
+                            CircularProgressIndicator(color: tokens.brand),
+                            const SizedBox(height: AppSpacing.md),
+                            const GuidancePill(
+                              label: 'Opening front camera...',
+                              tone: StatusPillTone.idle,
+                            ),
+                          ] else ...[
+                            if (_error != null) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(AppSpacing.md),
+                                margin: const EdgeInsets.only(
+                                  bottom: AppSpacing.md,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.dangerSoft,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.md,
+                                  ),
+                                  border: Border.all(
+                                    color: tokens.danger.withValues(alpha: 0.5),
+                                  ),
+                                ),
+                                child: Text(
+                                  _error!,
+                                  style: AppTypography.body.copyWith(
+                                    color: tokens.textPrimary,
+                                  ),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            ],
+                            SizedBox(
+                              width: double.infinity,
+                              child: AppButton(
+                                label: 'Allow Camera Access',
+                                icon: Icons.videocam_rounded,
+                                onPressed: _requestAndOpenCamera,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
         ),
       ),
