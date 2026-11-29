@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/detection_config.dart';
 import '../../../core/di/providers.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/tokens/app_tokens.dart';
@@ -103,7 +102,8 @@ class CapturePage extends ConsumerWidget {
                     StatusBanner(
                       tick: state.tick,
                       autoSmileEnabled: state.autoSmileEnabled,
-                      requiredFrames: DetectionConfig.current.requiredSmileFrames,
+                      requiredFrames:
+                          AppConfig.activeDetectionConfig.requiredSmileFrames,
                     ),
                     if (state.errorMessage != null) ...[
                       const SizedBox(height: AppSpacing.sm),

@@ -1,8 +1,9 @@
 /// Centralized detection configuration constants.
 ///
-/// Every threshold and parameter from `spec_sheet_v1.0.md` and Hamza's
-/// finalized `Detection_Spec_Sheet.md` (`vFinal`) lives here so swapping
-/// presets or tuning values requires editing only this file.
+/// Holds all Spec Sheet parameters:
+/// - `v1`: initial Haar baseline (`spec_sheet_v1.0.md`)
+/// - `vFinal`: tuned Haar fallback (`Detection_Spec_Sheet.md`)
+/// - `fer`: finalized YuNet + MobileFaceNet ONNX pipeline (`smile_detection.py`)
 class DetectionConfig {
   const DetectionConfig({
     required this.inferenceWidth,
@@ -22,50 +23,43 @@ class DetectionConfig {
     required this.requiredSmileFrames,
     required this.frameDecayStep,
     required this.cooldownSeconds,
+    this.yunetScoreThreshold = 0.75,
+    this.minHappyProb = 0.58,
+    this.minHappyEma = 0.50,
+    this.emaAlpha = 0.40,
+    this.maxSurprisedProb = 0.20,
+    this.minMouthWidthRatio = 0.26,
   });
 
-  /// Target frame width (px) before grayscale inference; aspect ratio kept.
   final int inferenceWidth;
-
-  /// Whether to run `equalizeHist` on the grayscale frame.
   final bool useHistEqualization;
-
-  /// Mean pixel brightness (0..255) below which low-light warning triggers.
   final double lowLightThreshold;
 
-  /// Pyramid scale step for `haarcascade_frontalface_default.xml`.
+  // Haar cascade parameters
   final double faceScaleFactor;
-
-  /// Neighbor threshold for face detection.
   final int faceMinNeighbors;
-
-  /// Minimum square face box side length in pixels.
   final int faceMinSize;
-
-  /// Lower-face Mouth ROI offsets & ratios relative to detected face box.
   final double mouthRoiX;
   final double mouthRoiY;
   final double mouthRoiW;
   final double mouthRoiH;
-
-  /// Pyramid scale step for `haarcascade_smile.xml`.
   final double smileScaleFactor;
-
-  /// Neighbor threshold for smile detection.
   final int smileMinNeighbors;
-
-  /// Minimum smile bounding box size inside the mouth ROI.
   final int smileMinWidth;
   final int smileMinHeight;
 
-  /// Consecutive/accumulated positive frames needed to trigger capture.
+  // Trigger & cooldown parameters
   final int requiredSmileFrames;
-
-  /// Amount to decay hold count when face is present without a smile.
   final int frameDecayStep;
-
-  /// Cooldown duration after each automatic capture.
   final double cooldownSeconds;
+
+  // YuNet + MobileFaceNet FER ONNX parameters (Hamza smile_detection.py)
+  final double yunetScoreThreshold;
+  final double minHappyProb;
+  final double minHappyEma;
+  final double emaAlpha;
+  final double maxSurprisedProb;
+  final double minMouthWidthRatio;
 
   /// Initial baseline values from `spec_sheet_v1.0.md`.
   static const v1 = DetectionConfig(
@@ -88,7 +82,7 @@ class DetectionConfig {
     cooldownSeconds: 3.0,
   );
 
-  /// Finalized Haar parameters from Hamza's `Detection_Spec_Sheet.md`.
+  /// Tuned Haar parameters from Hamza's `Detection_Spec_Sheet.md`.
   static const vFinal = DetectionConfig(
     inferenceWidth: 480,
     useHistEqualization: true,
@@ -109,6 +103,33 @@ class DetectionConfig {
     cooldownSeconds: 3.0,
   );
 
-  /// Active spec used throughout the app.
-  static const DetectionConfig current = vFinal;
+  /// Finalized YuNet + MobileFaceNet FER ONNX settings from Hamza's `smile_detection.py`.
+  static const fer = DetectionConfig(
+    inferenceWidth: 480,
+    useHistEqualization: false,
+    lowLightThreshold: 45,
+    faceScaleFactor: 1.1,
+    faceMinNeighbors: 5,
+    faceMinSize: 80,
+    mouthRoiX: 0.0,
+    mouthRoiY: 0.5,
+    mouthRoiW: 1.0,
+    mouthRoiH: 0.5,
+    smileScaleFactor: 1.8,
+    smileMinNeighbors: 28,
+    smileMinWidth: 32,
+    smileMinHeight: 16,
+    requiredSmileFrames: 10,
+    frameDecayStep: 10,
+    cooldownSeconds: 3.0,
+    yunetScoreThreshold: 0.75,
+    minHappyProb: 0.58,
+    minHappyEma: 0.50,
+    emaAlpha: 0.40,
+    maxSurprisedProb: 0.20,
+    minMouthWidthRatio: 0.26,
+  );
+
+  /// Active default spec (YuNet + MobileFaceNet FER ONNX).
+  static const DetectionConfig current = fer;
 }
