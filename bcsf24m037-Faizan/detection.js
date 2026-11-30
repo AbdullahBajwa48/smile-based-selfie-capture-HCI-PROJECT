@@ -1,52 +1,20 @@
 /**
- * Smile Capture — Stage 4: Real-Time Face and Smile Detection
+ * Smile Capture — Real-Time Face and Smile Detection
  *
- * Uses the OpenCV.js runtime and Haar Cascade classifiers initialized in Stage 3
- * to run a controlled frame-processing pipeline on the live webcam stream:
- *   1. Downscale frame to DETECTION_CONFIG.frameResize (480px width).
- *   2. Convert to grayscale and apply histogram equalization.
- *   3. Detect the primary face with haarcascade_frontalface_default.xml.
- *   4. Crop the lower-half mouth ROI and detect smiles with haarcascade_smile.xml.
- *   5. Apply consecutive-frame temporal stability (6 frames + decay 1).
- *   6. Draw aligned face & smile rectangles on a separate overlay <canvas>
- *      accounting for object-fit: cover and mirrored selfie preview.
- *
- * Stage 4 scope only: No photo capture, saving, gallery, or download logic.
+ * Reads all detection thresholds lazily from window.SPEC_SHEET (defined at the
+ * top of app.js) and processes raw frames from the hidden <video> source:
+ *   1. Downscale frame to frameResize (480px width).
+ *   2. Convert to grayscale and measure mean brightness (before equalizeHist).
+ *   3. Apply equalizeHist for lighting normalization.
+ *   4. Detect the primary face and verify frame centering + size tolerances.
+ *   5. Crop the lower-half mouth ROI and detect smiles with haarcascade_smile.xml.
+ *   6. Apply consecutive-frame temporal stability and render aligned rectangles
+ *      onto the overlay <canvas> matching the mirrored preview canvas.
  */
 
 (() => {
   'use strict';
 
-  /* ------------------------------------------------------------------------
-     1. v1.0 DETECTION CONFIGURATION (Editable Baseline Parameters)
-     ------------------------------------------------------------------------ */
-  const DETECTION_CONFIG = {
-    frameResize: 480,
-    histogramEqualization: true,
-    lowLightThreshold: 45, // Reserved for lighting analysis
-
-    face: {
-      scaleFactor: 1.15,
-      minNeighbors: 5,
-      minSize: 100,
-    },
-
-    smile: {
-      // Tuned from initial 1.70/22 so 36x18 smile cascade still detects at typical webcam distances
-      scaleFactor: 1.30,
-      minNeighbors: 18,
-      minSize: 25,
-    },
-
-    consecutiveSmileFrames: 6,
-    frameDecay: 1,
-    captureCooldown: 3000, // Reserved for Stage 5 automatic capture
-  };
-
-  // Controlled processing rate (~8.3 FPS) to balance responsiveness and CPU load
-  const DETECTION_INTERVAL_MS = 120;
-
-  // Stage 4 Detection States
   const DETECTION_STATES = {
     IDLE: 'IDLE',
     CAMERA_READY: 'CAMERA_READY',
@@ -55,19 +23,29 @@
     SMILE_LOCKED: 'SMILE_LOCKED',
   };
 
+  /**
+   * Lazily reads Spec Sheet constants from window.SPEC_SHEET so script load order
+   * never breaks and all thresholds remain centralized at the top of app.js.
+   */
+  function getSpec() {
+    if (!window.SPEC_SHEET) {
+      throw new Error('window.SPEC_SHEET is not defined. Ensure app.js defines SPEC_SHEET.');
+    }
+    return window.SPEC_SHEET;
+  }
+
   /* ------------------------------------------------------------------------
-     2. INTERNAL STATE & PERSISTENT BUFFER REUSE
+     1. INTERNAL STATE & PERSISTENT BUFFER REUSE
      ------------------------------------------------------------------------ */
   let videoEl = null;
   let previewEl = null;
   let overlayCanvasEl = null;
   let overlayCtx = null;
 
-  // Offscreen canvas for extracting resized video frames into OpenCV
   const processCanvas = document.createElement('canvas');
   const processCtx = processCanvas.getContext('2d', { willReadFrequently: true });
 
-  // Reusable OpenCV Mats to avoid allocating new frame buffers every tick
+  // Reusable OpenCV Mats to minimize per-frame allocation churn
   let srcMat = null;
   let grayMat = null;
   let eqMat = null;
@@ -86,12 +64,9 @@
   let overlayHasContent = false;
 
   /* ------------------------------------------------------------------------
-     3. OPENCV MEMORY MANAGEMENT
+     2. OPENCV MEMORY MANAGEMENT
      ------------------------------------------------------------------------ */
 
-  /**
-   * Releases persistent reusable Mat buffers when detection stops or size changes.
-   */
   function releaseReusableMats() {
     if (srcMat) {
       srcMat.delete();
@@ -109,9 +84,6 @@
     allocatedHeight = 0;
   }
 
-  /**
-   * Ensures persistent Mat buffers match the current processing frame dimensions.
-   */
   function ensureMats(cv, width, height) {
     if (allocatedWidth === width && allocatedHeight === height && srcMat && grayMat && eqMat) {
       return;
@@ -125,12 +97,9 @@
   }
 
   /* ------------------------------------------------------------------------
-     4. OVERLAY VISUALIZATION (Mirrored & Responsive object-fit: cover math)
+     3. OVERLAY VISUALIZATION (Mirrored & Responsive object-fit: cover math)
      ------------------------------------------------------------------------ */
 
-  /**
-   * Clears the overlay canvas so stale bounding boxes never linger.
-   */
   function clearOverlay() {
     if (!overlayCanvasEl || !overlayCtx || !overlayHasContent) return;
     overlayCtx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
@@ -139,7 +108,7 @@
 
   /**
    * Maps a rectangle from resized processing coordinates into displayed container
-   * coordinates, matching CSS object-fit: cover and horizontal mirroring.
+   * coordinates, matching the cover scaling and mirroring of #preview-canvas.
    */
   function mapRectToOverlay(rect, procW, procH, videoW, videoH, viewW, viewH, mirrored) {
     const videoAspect = videoW / videoH;
@@ -177,16 +146,15 @@
     return { x: drawX, y: drawY, width: drawW, height: drawH };
   }
 
-  /**
-   * Draws a labeled detection bounding box onto the separate overlay canvas.
-   */
-  function drawLabeledBox(ctx, box, strokeColor, fillColor, label) {
+  function drawLabeledBox(ctx, box, strokeColor, fillColor, label, dashed = false) {
     ctx.save();
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = dashed ? 1.8 : 2.5;
     ctx.strokeStyle = strokeColor;
     ctx.fillStyle = fillColor;
+    if (dashed && typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash([6, 4]);
+    }
 
-    // Rounded rectangle outline
     const radius = 10;
     const x = Math.round(box.x) + 0.5;
     const y = Math.round(box.y) + 0.5;
@@ -202,7 +170,10 @@
     ctx.fill();
     ctx.stroke();
 
-    // Crisp pill badge above/inside top-left corner of box
+    if (dashed && typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash([]);
+    }
+
     ctx.font = '600 11px Inter, system-ui, sans-serif';
     const textWidth = ctx.measureText(label).width;
     const tagW = textWidth + 14;
@@ -225,14 +196,10 @@
     ctx.restore();
   }
 
-  /**
-   * Renders face and smile detection rectangles aligned with the live video preview.
-   */
-  function renderDetections(faceRect, smileRect, procW, procH, videoW, videoH) {
+  function renderDetections(faceRect, mouthRoi, smileRect, isCentered, procW, procH, videoW, videoH) {
     if (!overlayCanvasEl || !overlayCtx || !previewEl) return;
 
-    // Skip layout reads and canvas clears when there are no boxes to draw or erase
-    if (!faceRect && !smileRect) {
+    if (!faceRect && !mouthRoi && !smileRect) {
       clearOverlay();
       return;
     }
@@ -266,11 +233,40 @@
         isMirroredPreview
       );
 
-      const faceColor = isSmileLocked ? '#10B98A' : '#38BDF8';
-      const faceFill = isSmileLocked
-        ? 'rgba(16, 185, 138, 0.08)'
-        : 'rgba(56, 189, 248, 0.06)';
-      drawLabeledBox(overlayCtx, faceBox, faceColor, faceFill, 'Face');
+      let faceColor = '#F59E0B';
+      let faceFill = 'rgba(245, 158, 11, 0.08)';
+      let faceLabel = 'Center face';
+
+      if (isCentered) {
+        faceColor = isSmileLocked ? '#10B98A' : '#38BDF8';
+        faceFill = isSmileLocked
+          ? 'rgba(16, 185, 138, 0.06)'
+          : 'rgba(56, 189, 248, 0.05)';
+        faceLabel = 'Face';
+      }
+
+      drawLabeledBox(overlayCtx, faceBox, faceColor, faceFill, faceLabel);
+    }
+
+    if (mouthRoi) {
+      const roiBox = mapRectToOverlay(
+        mouthRoi,
+        procW,
+        procH,
+        videoW,
+        videoH,
+        viewW,
+        viewH,
+        isMirroredPreview
+      );
+      drawLabeledBox(
+        overlayCtx,
+        roiBox,
+        '#A78BFA',
+        'rgba(167, 139, 250, 0.05)',
+        'Mouth ROI',
+        true
+      );
     }
 
     if (smileRect) {
@@ -287,8 +283,8 @@
 
       const smileColor = isSmileLocked ? '#10B98A' : '#FBBF24';
       const smileFill = isSmileLocked
-        ? 'rgba(16, 185, 138, 0.16)'
-        : 'rgba(251, 191, 36, 0.14)';
+        ? 'rgba(16, 185, 138, 0.18)'
+        : 'rgba(251, 191, 36, 0.16)';
       drawLabeledBox(
         overlayCtx,
         smileBox,
@@ -300,67 +296,77 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. TEMPORAL STABILITY STATE MACHINE
+     4. CENTERING, LIGHTING & TEMPORAL STABILITY
      ------------------------------------------------------------------------ */
 
-  /**
-   * Updates consecutive-frame smile counter and resolves one of the 5 Stage 4 states.
-   * Uses frameDecay = 1 so brief 1-2 frame dips do not immediately break lock.
-   */
-  function updateTemporalStability(hasFace, hasSmile) {
-    if (!hasFace) {
+  function evaluateLighting(meanBrightness, spec) {
+    if (meanBrightness < spec.lowLightThreshold) return 'too_dark';
+    if (meanBrightness > spec.highLightThreshold) return 'too_bright';
+    return 'good';
+  }
+
+  function isFaceWithinCenter(faceRect, procW, procH, spec) {
+    if (!faceRect) return false;
+    const faceCenterX = faceRect.x + faceRect.width * 0.5;
+    const faceCenterY = faceRect.y + faceRect.height * 0.5;
+    const withinX = Math.abs(faceCenterX - procW * 0.5) <= procW * spec.faceCenterToleranceX;
+    const withinY = Math.abs(faceCenterY - procH * 0.5) <= procH * spec.faceCenterToleranceY;
+    const meetsMinSize =
+      faceRect.width >= spec.minCenteredFaceSize &&
+      faceRect.height >= spec.minCenteredFaceSize;
+    return withinX && withinY && meetsMinSize;
+  }
+
+  function updateTemporalStability(hasCenteredFace, hasSmile, spec) {
+    if (!hasCenteredFace) {
       smileFrameCount = 0;
       isSmileLocked = false;
       return DETECTION_STATES.CAMERA_READY;
     }
 
-    if (hasSmile) {
-      smileFrameCount = Math.min(
-        smileFrameCount + 1,
-        DETECTION_CONFIG.consecutiveSmileFrames
-      );
-      if (smileFrameCount >= DETECTION_CONFIG.consecutiveSmileFrames) {
-        isSmileLocked = true;
-        return DETECTION_STATES.SMILE_LOCKED;
-      }
-      return isSmileLocked
-        ? DETECTION_STATES.SMILE_LOCKED
-        : DETECTION_STATES.SMILE_DETECTED;
-    }
-
-    // Face detected without smile: decay frame counter by frameDecay (1)
-    smileFrameCount = Math.max(0, smileFrameCount - DETECTION_CONFIG.frameDecay);
-
-    if (smileFrameCount === 0) {
+    // On a negative frame, decay by spec.frameDecay (1) per Spec Sheet v1.0 to
+    // tolerate brief misses, but always clear SMILE_LOCKED immediately.
+    if (!hasSmile) {
       isSmileLocked = false;
+      smileFrameCount = Math.max(0, smileFrameCount - spec.frameDecay);
       return DETECTION_STATES.FACE_DETECTED;
     }
 
-    // Preserve smile lock across temporary missed frames until consistently lost
-    return isSmileLocked
-      ? DETECTION_STATES.SMILE_LOCKED
-      : DETECTION_STATES.SMILE_DETECTED;
+    smileFrameCount = Math.min(smileFrameCount + 1, spec.consecutiveSmileFrames);
+    if (smileFrameCount >= spec.consecutiveSmileFrames) {
+      isSmileLocked = true;
+      return DETECTION_STATES.SMILE_LOCKED;
+    }
+
+    isSmileLocked = false;
+    return DETECTION_STATES.SMILE_DETECTED;
   }
 
-  function emitStateUpdate(state) {
+  function emitStateUpdate(state, extra = {}) {
+    const spec = getSpec();
     currentDetectionState = state;
     if (typeof onStateChangeCallback === 'function') {
       onStateChangeCallback({
         state,
         smileFrameCount,
-        requiredFrames: DETECTION_CONFIG.consecutiveSmileFrames,
+        requiredFrames: spec.consecutiveSmileFrames,
         isSmileLocked,
+        lightingStatus: extra.lightingStatus || 'good',
+        meanBrightness: extra.meanBrightness ?? null,
+        faceDetected: Boolean(extra.faceDetected),
+        isFaceWellPositioned: Boolean(extra.isFaceWellPositioned),
+        faceRect: extra.faceRect || null,
+        mouthRoi: extra.mouthRoi || null,
+        rawSmileCount: extra.rawSmileCount ?? 0,
+        validSmileCount: extra.validSmileCount ?? 0,
       });
     }
   }
 
   /* ------------------------------------------------------------------------
-     6. REAL-TIME FRAME PROCESSING PIPELINE
+     5. REAL-TIME FRAME PROCESSING PIPELINE
      ------------------------------------------------------------------------ */
 
-  /**
-   * Runs one detection cycle on the current webcam frame using Stage 3 classifiers.
-   */
   function processFrame() {
     if (typeof document !== 'undefined' && document.hidden) return;
     const cascades = window.SmileCaptureCascades;
@@ -373,11 +379,12 @@
     const { faceClassifier, smileClassifier } = cascades.getClassifiers();
     if (!cv || !faceClassifier || !smileClassifier) return;
 
+    const spec = getSpec();
     const videoW = videoEl.videoWidth;
     const videoH = videoEl.videoHeight;
 
-    // Resize frame to configured inference width while preserving aspect ratio
-    const procW = Math.min(DETECTION_CONFIG.frameResize, videoW);
+    // 1. Resize to configured inference width while preserving aspect ratio
+    const procW = Math.min(spec.frameResize, videoW);
     const procH = Math.max(1, Math.round(videoH * (procW / videoW)));
 
     if (processCanvas.width !== procW || processCanvas.height !== procH) {
@@ -391,9 +398,13 @@
     ensureMats(cv, procW, procH);
     srcMat.data.set(imageData.data);
 
-    // Grayscale conversion + optional histogram equalization
+    // 2. Grayscale conversion + mean brightness check before equalization
     cv.cvtColor(srcMat, grayMat, cv.COLOR_RGBA2GRAY);
-    if (DETECTION_CONFIG.histogramEqualization) {
+    const meanBrightness = cv.mean(grayMat)[0];
+    const lightingStatus = evaluateLighting(meanBrightness, spec);
+
+    // 3. Histogram equalization
+    if (spec.histogramEqualization) {
       cv.equalizeHist(grayMat, eqMat);
     } else {
       grayMat.copyTo(eqMat);
@@ -401,32 +412,31 @@
 
     let facesVec = null;
     let smilesVec = null;
-    let mouthGrayRoi = null;
-    let mouthEqMat = null;
+    let mouthRoiMat = null;
 
     let bestFace = null;
+    let mouthRoi = null;
     let bestSmile = null;
+    let isFaceWellPositioned = false;
+    let rawSmileCount = 0;
+    let validSmileCount = 0;
 
     try {
       facesVec = new cv.RectVector();
-      const faceMinSize = new cv.Size(
-        DETECTION_CONFIG.face.minSize,
-        DETECTION_CONFIG.face.minSize
-      );
+      const faceMinSize = new cv.Size(spec.face.minSize, spec.face.minSize);
       const faceMaxSize = new cv.Size(0, 0);
 
-      // 1. Face detection on equalized grayscale frame
+      // 4. Face detection on equalized grayscale frame
       faceClassifier.detectMultiScale(
         eqMat,
         facesVec,
-        DETECTION_CONFIG.face.scaleFactor,
-        DETECTION_CONFIG.face.minNeighbors,
+        spec.face.scaleFactor,
+        spec.face.minNeighbors,
         0,
         faceMinSize,
         faceMaxSize
       );
 
-      // Select largest detected face region (w * h)
       let maxArea = 0;
       for (let i = 0; i < facesVec.size(); i += 1) {
         const candidate = facesVec.get(i);
@@ -442,46 +452,43 @@
         }
       }
 
-      // 2. Smile detection strictly inside lower-half mouth ROI when a face exists
-      if (bestFace) {
+      isFaceWellPositioned = isFaceWithinCenter(bestFace, procW, procH, spec);
+
+      // 5. Spec Sheet v1.0 lower-half mouth ROI (0.00*w, 0.50*h, 1.00*w, 0.50*h)
+      //    sliced directly from globally equalized grayscale frame (eqMat)
+      if (bestFace && isFaceWellPositioned) {
         const roiX = Math.max(0, bestFace.x);
         const halfH = Math.floor(bestFace.height * 0.5);
         const roiY = Math.max(0, bestFace.y + halfH);
         const roiW = Math.min(bestFace.width, procW - roiX);
         const roiH = Math.min(bestFace.height - halfH, procH - roiY);
 
-        // haarcascade_smile.xml native template is 36x18 (2:1 aspect ratio)
-        const smileMinW = DETECTION_CONFIG.smile.minSize;
-        const smileMinH = Math.max(18, Math.round(DETECTION_CONFIG.smile.minSize * 0.5));
+        const smileMinSizeVal = spec.smile.minSize;
 
-        if (roiW >= smileMinW && roiH >= smileMinH) {
+        if (roiW >= smileMinSizeVal && roiH >= smileMinSizeVal) {
+          mouthRoi = { x: roiX, y: roiY, width: roiW, height: roiH };
           const roiRect = new cv.Rect(roiX, roiY, roiW, roiH);
-          // Equalize locally inside the mouth ROI so background brightness doesn't wash out mouth contrast
-          mouthGrayRoi = grayMat.roi(roiRect);
-          mouthEqMat = new cv.Mat();
-          if (DETECTION_CONFIG.histogramEqualization) {
-            cv.equalizeHist(mouthGrayRoi, mouthEqMat);
-          } else {
-            mouthGrayRoi.copyTo(mouthEqMat);
-          }
+          const sourceGray = spec.histogramEqualization ? eqMat : grayMat;
+          mouthRoiMat = sourceGray.roi(roiRect);
 
           smilesVec = new cv.RectVector();
-          const smileMinSize = new cv.Size(smileMinW, smileMinH);
+          const smileMinSize = new cv.Size(smileMinSizeVal, smileMinSizeVal);
           const smileMaxSize = new cv.Size(0, 0);
 
           smileClassifier.detectMultiScale(
-            mouthEqMat,
+            mouthRoiMat,
             smilesVec,
-            DETECTION_CONFIG.smile.scaleFactor,
-            DETECTION_CONFIG.smile.minNeighbors,
+            spec.smile.scaleFactor,
+            spec.smile.minNeighbors,
             0,
             smileMinSize,
             smileMaxSize
           );
 
-          // Pick largest smile detection inside the mouth ROI
+          rawSmileCount = smilesVec.size();
+          validSmileCount = rawSmileCount;
           let maxSmileArea = 0;
-          for (let j = 0; j < smilesVec.size(); j += 1) {
+          for (let j = 0; j < rawSmileCount; j += 1) {
             const smileCandidate = smilesVec.get(j);
             const smileArea = smileCandidate.width * smileCandidate.height;
             if (smileArea > maxSmileArea) {
@@ -497,38 +504,43 @@
         }
       }
     } finally {
-      // Strictly free all temporary OpenCV C++/WASM embind objects every frame
-      if (mouthEqMat && typeof mouthEqMat.delete === 'function') mouthEqMat.delete();
-      if (mouthGrayRoi && typeof mouthGrayRoi.delete === 'function') mouthGrayRoi.delete();
+      // Strictly delete temporary Mat ROI and RectVector objects every frame
+      if (mouthRoiMat && typeof mouthRoiMat.delete === 'function') mouthRoiMat.delete();
       if (smilesVec && typeof smilesVec.delete === 'function') smilesVec.delete();
       if (facesVec && typeof facesVec.delete === 'function') facesVec.delete();
     }
 
-    const nextState = updateTemporalStability(Boolean(bestFace), Boolean(bestSmile));
-    renderDetections(bestFace, bestSmile, procW, procH, videoW, videoH);
-    emitStateUpdate(nextState);
+    const nextState = updateTemporalStability(isFaceWellPositioned, Boolean(bestSmile), spec);
+    renderDetections(bestFace, mouthRoi, bestSmile, isFaceWellPositioned, procW, procH, videoW, videoH);
+    emitStateUpdate(nextState, {
+      lightingStatus,
+      meanBrightness,
+      faceDetected: Boolean(bestFace),
+      isFaceWellPositioned,
+      faceRect: bestFace,
+      mouthRoi,
+      rawSmileCount,
+      validSmileCount,
+    });
   }
 
-  /**
-   * Controlled detection loop guarded by loopToken to prevent duplicate loops.
-   */
   function scheduleNextTick(token) {
     if (!isRunning || token !== loopToken) return;
 
+    const intervalMs = getSpec().detectionIntervalMs;
     loopTimerId = window.setTimeout(() => {
       if (!isRunning || token !== loopToken) return;
       try {
         processFrame();
       } catch (err) {
-        // Keep loop resilient if a transient frame read fails during camera switch
         console.warn('Detection frame skipped:', err);
       }
       scheduleNextTick(token);
-    }, DETECTION_INTERVAL_MS);
+    }, intervalMs);
   }
 
   /* ------------------------------------------------------------------------
-     7. PUBLIC CONTROLLER API
+     6. PUBLIC CONTROLLER API
      ------------------------------------------------------------------------ */
 
   function configure({ video, preview, overlayCanvas, onStateChange }) {
@@ -576,7 +588,7 @@
     return {
       state: currentDetectionState,
       smileFrameCount,
-      requiredFrames: DETECTION_CONFIG.consecutiveSmileFrames,
+      requiredFrames: getSpec().consecutiveSmileFrames,
       isSmileLocked,
       isRunning,
     };
@@ -586,21 +598,28 @@
   window.addEventListener('beforeunload', stopDetection);
 
   window.SmileCaptureDetection = {
-    DETECTION_CONFIG,
     DETECTION_STATES,
     configure,
     setMirrored,
     startDetection,
     stopDetection,
     getState,
-    // Exposed for unit testing temporal stability and coordinate alignment
     _internal: {
-      updateTemporalStability,
+      updateTemporalStability: (hasCenteredFace, hasSmile) =>
+        updateTemporalStability(hasCenteredFace, hasSmile, getSpec()),
       mapRectToOverlay,
+      isFaceWithinCenter: (faceRect, procW, procH) =>
+        isFaceWithinCenter(faceRect, procW, procH, getSpec()),
+      evaluateLighting: (meanBrightness) => evaluateLighting(meanBrightness, getSpec()),
       resetStability: () => {
         smileFrameCount = 0;
         isSmileLocked = false;
       },
     },
   };
+
+  Object.defineProperty(window.SmileCaptureDetection, 'DETECTION_CONFIG', {
+    get: getSpec,
+    enumerable: true,
+  });
 })();

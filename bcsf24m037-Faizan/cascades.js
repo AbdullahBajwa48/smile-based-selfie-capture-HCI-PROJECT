@@ -13,15 +13,15 @@
 (() => {
   'use strict';
 
-  const OPENCV_SCRIPT_URL = 'assets/opencv/opencv.js';
+  const OPENCV_SCRIPT_URL = 'models/opencv.js';
   const CASCADE_PATHS = {
     face: {
       virtualFile: 'haarcascade_frontalface_default.xml',
-      url: 'assets/cascades/haarcascade_frontalface_default.xml',
+      url: 'models/haarcascade_frontalface_default.xml',
     },
     smile: {
       virtualFile: 'haarcascade_smile.xml',
-      url: 'assets/cascades/haarcascade_smile.xml',
+      url: 'models/haarcascade_smile.xml',
     },
   };
 
@@ -160,7 +160,7 @@
       script.addEventListener('error', () => {
         script.remove();
         openCVPromise = null;
-        reject(new Error('Unable to load OpenCV.js from assets/opencv/opencv.js.'));
+        reject(new Error('Unable to load OpenCV.js from models/opencv.js.'));
       });
 
       document.head.appendChild(script);

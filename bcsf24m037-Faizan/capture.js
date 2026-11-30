@@ -1,14 +1,10 @@
 /**
- * Smile Capture — Stage 5: Photo Capture, Auto-Smile Trigger & Gallery Manager
+ * Smile Capture — Photo Capture, Auto-Smile Trigger, Web Audio Shutter & Gallery
  *
- * Responsibilities:
- *  - Manual photo capture from the live webcam stream via an offscreen <canvas>.
- *  - Automatic smile capture triggered by Stage 4's SMILE_LOCKED state with
- *    duplicate-lock latch, 3000 ms cooldown, and Auto-Smile toggle support.
- *  - Session gallery management (newest-first thumbnails, selection preview,
- *    empty state, Retake, single-item Delete with visual confirm/Undo restoration,
- *    and PNG Download with timestamped filenames).
- *  - Clean Blob/ObjectURL lifecycle management (no Stage 4 detection duplication).
+ * Reads captureCooldown and SAVE_MIRRORED lazily from window.SPEC_SHEET (app.js).
+ * Captures clean photos directly from the hidden raw <video> source (no UI overlays),
+ * plays a Web Audio synthesized shutter click alongside the flash, and manages the
+ * session gallery (newest-first, Retake, two-step Delete + Undo, PNG Download).
  */
 
 (() => {
@@ -26,6 +22,9 @@
   let galleryStripEl = null;
   let galleryCountEl = null;
   let downloadBtn = null;
+  let deleteSelectedBtn = null;
+  let deleteSelectedLabelEl = null;
+  let savedPhotoBannerEl = null;
   let undoBtn = null;
   let retakeBtn = null;
   let viewGalleryBtn = null;
@@ -35,9 +34,14 @@
   let startCameraFn = null;
   let onCaptureFeedbackFn = null;
   let onAutoModeChangeFn = null;
+  let onMuteChangeFn = null;
 
   const captureCanvas = document.createElement('canvas');
   const captureCtx = captureCanvas.getContext('2d');
+
+  // Web Audio API shutter sound state (synthesized locally, no audio files)
+  let audioCtx = null;
+  let isMuted = false;
 
   // Session-only gallery state (newest photo inserted at index 0)
   let captures = [];
@@ -48,15 +52,20 @@
   let pendingDeleteTimerId = null;
   let nextPhotoId = 1;
 
-  // Automatic capture state & 3000 ms cooldown
+  // Automatic capture state & cooldown
   let autoSmileEnabled = true;
   let isCapturing = false;
   let hasCapturedCurrentSmile = false;
   let lastAutoCaptureTime = 0;
+  let lastTriggerReason = 'Idle — waiting for camera';
 
   /* ------------------------------------------------------------------------
-     2. FILENAME & TIMESTAMP HELPERS
+     2. SPEC SHEET ACCESS & FILENAME HELPERS
      ------------------------------------------------------------------------ */
+
+  function getSpec() {
+    return window.SPEC_SHEET || {};
+  }
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -76,12 +85,96 @@
     return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
   }
 
-  function getCooldownMs() {
-    return window.SmileCaptureDetection?.DETECTION_CONFIG?.captureCooldown ?? 3000;
+  /* ------------------------------------------------------------------------
+     3. WEB AUDIO API SHUTTER SOUND
+     ------------------------------------------------------------------------ */
+
+  /**
+   * Lazily initializes and resumes AudioContext on the first user gesture so
+   * browsers allow shutter audio playback without blocking.
+   */
+  function unlockAudio() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+
+    if (!audioCtx) {
+      audioCtx = new AudioCtx();
+    }
+    if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  /**
+   * Synthesizes a crisp mechanical shutter click using a brief filtered noise
+   * burst plus a short high-to-low click transient (100% offline).
+   */
+  function playShutterSound() {
+    if (isMuted) return;
+
+    const ctx = unlockAudio();
+    if (!ctx || ctx.state !== 'running') return;
+
+    try {
+      const now = ctx.currentTime;
+
+      // Short mechanical click transient
+      const osc = ctx.createOscillator();
+      const oscGain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(1150, now);
+      osc.frequency.exponentialRampToValueAtTime(180, now + 0.032);
+      oscGain.gain.setValueAtTime(0.18, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+      osc.connect(oscGain);
+      oscGain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.038);
+
+      // Subtle shutter curtain noise burst
+      const duration = 0.045;
+      const sampleCount = Math.floor(ctx.sampleRate * duration);
+      const noiseBuffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i += 1) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+      }
+
+      const noise = ctx.createBufferSource();
+      noise.buffer = noiseBuffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2400, now);
+      filter.Q.setValueAtTime(1.2, now);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.22, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(ctx.destination);
+      noise.start(now);
+      noise.stop(now + duration);
+    } catch {
+      // Ignore audio errors if browser blocks playback before gesture
+    }
+  }
+
+  function setMuted(muted) {
+    isMuted = Boolean(muted);
+    if (!isMuted) {
+      unlockAudio();
+    }
+    if (typeof onMuteChangeFn === 'function') {
+      onMuteChangeFn(isMuted);
+    }
   }
 
   /* ------------------------------------------------------------------------
-     3. RESOURCE CLEANUP & CAPTURE FEEDBACK
+     4. RESOURCE CLEANUP & CAPTURE FEEDBACK
      ------------------------------------------------------------------------ */
 
   function revokeItemUrl(item) {
@@ -101,7 +194,6 @@
   function triggerShutterFlash() {
     if (!shutterFlashEl) return;
     shutterFlashEl.classList.remove('shutter-flash--active');
-    // Force reflow so consecutive captures replay the flash smoothly
     void shutterFlashEl.offsetWidth;
     shutterFlashEl.classList.add('shutter-flash--active');
   }
@@ -113,7 +205,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     4. LARGE PREVIEW & GALLERY RENDERING
+     5. LARGE PREVIEW & GALLERY RENDERING
      ------------------------------------------------------------------------ */
 
   function getSelectedCapture() {
@@ -129,11 +221,13 @@
       capturedPreviewImgEl.alt = `Captured selfie from ${selected.timeLabel}`;
       capturedPreviewImgEl.hidden = false;
       previewEl.classList.add('is-viewing-photo');
+      if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = false;
     } else {
       isViewingSelectedPhoto = false;
       capturedPreviewImgEl.hidden = true;
       capturedPreviewImgEl.removeAttribute('src');
       previewEl.classList.remove('is-viewing-photo');
+      if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = true;
     }
   }
 
@@ -147,6 +241,23 @@
 
     if (downloadBtn) {
       downloadBtn.disabled = !selected;
+    }
+
+    if (deleteSelectedBtn) {
+      const isArmed = Boolean(selected && pendingDeleteId === selected.id);
+      deleteSelectedBtn.disabled = !selected;
+      deleteSelectedBtn.classList.toggle('action-btn--danger-armed', isArmed);
+      deleteSelectedBtn.setAttribute(
+        'aria-label',
+        !selected
+          ? 'Delete selected photo'
+          : isArmed
+            ? `Confirm delete selected photo from ${selected.timeLabel}`
+            : `Delete selected photo from ${selected.timeLabel}`
+      );
+      if (deleteSelectedLabelEl) {
+        deleteSelectedLabelEl.textContent = isArmed ? 'Confirm Delete' : 'Delete';
+      }
     }
 
     if (undoBtn) {
@@ -168,7 +279,7 @@
     if (captures.length === 0) {
       const emptyEl = document.createElement('p');
       emptyEl.className = 'gallery-empty';
-      emptyEl.textContent = 'No captures yet. Start the camera and smile or press the shutter button.';
+      emptyEl.textContent = 'No captures yet. Start the camera and smile, or press Take Photo.';
       galleryStripEl.appendChild(emptyEl);
       updateActionButtons();
       updateLargePreview();
@@ -178,6 +289,7 @@
     captures.forEach((item) => {
       const isSelected = item.id === selectedId;
       const isArmedForDelete = item.id === pendingDeleteId;
+      const sourceLabel = item.source === 'auto' ? 'Auto-captured' : 'Manual';
 
       const card = document.createElement('article');
       card.className = `thumb-card${isSelected ? ' thumb-card--selected' : ''}`;
@@ -189,8 +301,9 @@
       selectBtn.className = 'thumb-select-btn';
       selectBtn.setAttribute(
         'aria-label',
-        `${isSelected ? 'Selected capture' : 'Select capture'} from ${item.timeLabel}`
+        `${isSelected ? 'Selected' : 'Preview'} ${sourceLabel.toLowerCase()} selfie from ${item.timeLabel}`
       );
+      selectBtn.setAttribute('aria-pressed', String(isSelected));
       selectBtn.addEventListener('click', () => {
         selectCapture(item.id, true);
       });
@@ -253,15 +366,15 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. PHOTO CAPTURE (MANUAL & AUTOMATIC)
+     6. CLEAN PHOTO CAPTURE (FROM HIDDEN RAW <video>, UNMIRRORED BY DEFAULT)
      ------------------------------------------------------------------------ */
 
-  /**
-   * Captures a frame from the live webcam stream onto an offscreen canvas,
-   * preserving natural aspect ratio and front-camera mirroring without overlays.
-   */
   async function capturePhoto(source = 'manual') {
     if (isCapturing) return null;
+
+    if (source === 'manual') {
+      unlockAudio();
+    }
 
     if (!isCameraLiveFn() || !videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0) {
       if (source === 'manual') {
@@ -281,9 +394,11 @@
         captureCanvas.height = height;
       }
 
+      // Draw from hidden raw <video> with no overlays; unmirrored unless SAVE_MIRRORED is true
+      const shouldMirrorSaved = Boolean(getSpec().SAVE_MIRRORED) && isMirroredFn();
       captureCtx.save();
       captureCtx.setTransform(1, 0, 0, 1, 0, 0);
-      if (isMirroredFn()) {
+      if (shouldMirrorSaved) {
         captureCtx.translate(width, 0);
         captureCtx.scale(-1, 1);
       }
@@ -315,13 +430,17 @@
         source,
       };
 
-      // Insert newest capture first without interrupting live webcam preview
       captures.unshift(entry);
       selectedId = entry.id;
       isViewingSelectedPhoto = false;
       clearPendingDeleteConfirm();
 
+      if (source === 'manual') {
+        lastTriggerReason = 'Manual shutter clicked';
+      }
+
       triggerShutterFlash();
+      playShutterSound();
       renderGallery();
       notifyFeedback('captured', 'Photo saved to recent captures.', { entry, source });
 
@@ -331,36 +450,73 @@
     }
   }
 
-  /**
-   * Monitors Stage 4 detection updates and triggers auto-capture on SMILE_LOCKED.
-   */
-  function handleDetectionUpdate({ state }) {
+  function handleDetectionUpdate({ state, smileFrameCount = 0, requiredFrames = 6 }) {
     const STATES = window.SmileCaptureDetection?.DETECTION_STATES;
     if (!STATES) return;
 
     if (state !== STATES.SMILE_LOCKED) {
-      // Smile was lost or camera stopped; allow a future smile to trigger capture
-      hasCapturedCurrentSmile = false;
+      // Clear single-smile capture latch only when smile genuinely ends (counter decayed
+      // by >= 2 frames or face left/idle), so a 1-frame detection hiccup during a held
+      // smile cannot cause repeated captures on the same smile.
+      if (
+        state === STATES.IDLE ||
+        state === STATES.CAMERA_READY ||
+        smileFrameCount <= Math.max(0, requiredFrames - 2)
+      ) {
+        hasCapturedCurrentSmile = false;
+      }
+      if (state === STATES.IDLE) {
+        lastTriggerReason = 'Idle — camera stopped';
+      } else if (state === STATES.SMILE_DETECTED) {
+        lastTriggerReason = `Counting smile frames (${smileFrameCount}/${requiredFrames})`;
+      } else {
+        lastTriggerReason = `Blocked: state=${state} (${smileFrameCount}/${requiredFrames}, requires SMILE_LOCKED)`;
+      }
       return;
     }
 
-    if (!autoSmileEnabled || hasCapturedCurrentSmile || isCapturing) {
+    if (!autoSmileEnabled) {
+      lastTriggerReason = 'Blocked: Auto-Smile is off';
+      return;
+    }
+
+    if (isViewingSelectedPhoto) {
+      lastTriggerReason = 'Blocked: viewing saved photo';
+      return;
+    }
+
+    if (hasCapturedCurrentSmile) {
+      lastTriggerReason = 'Blocked: current smile already captured';
+      return;
+    }
+
+    if (isCapturing) {
+      lastTriggerReason = 'Blocked: capture in progress';
       return;
     }
 
     const now = Date.now();
-    const cooldownMs = getCooldownMs();
-    if (now - lastAutoCaptureTime < cooldownMs) {
+    const cooldownMs = getSpec().captureCooldown;
+    const elapsed = now - lastAutoCaptureTime;
+    if (elapsed < cooldownMs) {
+      lastTriggerReason = `Blocked: cooldown (${Math.ceil(cooldownMs - elapsed)}ms left)`;
       return;
     }
 
     hasCapturedCurrentSmile = true;
-    lastAutoCaptureTime = now;
-    capturePhoto('auto');
+    lastTriggerReason = `Auto-captured: SMILE_LOCKED (${smileFrameCount}/${requiredFrames} consecutive frames)`;
+    capturePhoto('auto').then((entry) => {
+      if (entry) {
+        lastAutoCaptureTime = Date.now();
+      } else {
+        hasCapturedCurrentSmile = false;
+        lastTriggerReason = 'Auto-capture skipped: camera frame not ready';
+      }
+    });
   }
 
   /* ------------------------------------------------------------------------
-     6. GALLERY ACTIONS (SELECT, RETAKE, VIEW, DELETE, UNDO, DOWNLOAD)
+     7. GALLERY ACTIONS (SELECT, RETAKE, VIEW, DELETE, UNDO, DOWNLOAD)
      ------------------------------------------------------------------------ */
 
   function selectCapture(id, openLargePreview = true) {
@@ -373,14 +529,13 @@
     renderGallery();
   }
 
-  /**
-   * Returns to the live camera preview without deleting any gallery photos.
-   */
   function retakePhoto() {
     isViewingSelectedPhoto = false;
     hasCapturedCurrentSmile = false;
+    window.SmileCaptureDetection?._internal?.resetStability?.();
     clearPendingDeleteConfirm();
     updateLargePreview();
+    lastTriggerReason = 'Retake requested — stability reset';
 
     if (!isCameraLiveFn() && typeof startCameraFn === 'function') {
       startCameraFn();
@@ -390,9 +545,6 @@
     notifyFeedback('retake', 'Live camera ready for retake.');
   }
 
-  /**
-   * Scrolls to the gallery and previews the selected photo (or focuses strip).
-   */
   function viewGallery() {
     if (captures.length === 0) {
       notifyFeedback('empty-gallery', 'No captures yet. Take a photo first.');
@@ -407,14 +559,25 @@
     renderGallery();
 
     if (gallerySectionEl && typeof gallerySectionEl.scrollIntoView === 'function') {
-      gallerySectionEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      const prefersReducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      gallerySectionEl.scrollIntoView({
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
     }
   }
 
-  /**
-   * Prevents accidental deletion with a two-step inline confirmation on first click
-   * (arms button for 3 seconds), then deletes on second click with Undo available.
-   */
+  function requestDeleteSelected() {
+    const selected = getSelectedCapture();
+    if (!selected) {
+      notifyFeedback('no-selection', 'Select or capture a photo first.');
+      return;
+    }
+    requestDeleteCapture(selected.id);
+  }
+
   function requestDeleteCapture(id) {
     const index = captures.findIndex((item) => item.id === id);
     if (index === -1) return;
@@ -423,7 +586,7 @@
       clearPendingDeleteConfirm();
       pendingDeleteId = id;
       renderGallery();
-      notifyFeedback('confirm-delete', 'Click delete again to remove photo.');
+      notifyFeedback('confirm-delete', 'Press Delete again within 3 seconds to confirm removal.');
 
       pendingDeleteTimerId = window.setTimeout(() => {
         if (pendingDeleteId === id) {
@@ -444,7 +607,6 @@
 
     clearPendingDeleteConfirm();
 
-    // Permanently release any older un-restored deleted item before replacing Undo slot
     if (lastDeleted?.item) {
       revokeItemUrl(lastDeleted.item);
     }
@@ -469,9 +631,6 @@
     notifyFeedback('deleted', 'Photo removed. Click Undo to restore.');
   }
 
-  /**
-   * Restores only the most recently deleted photograph to its original position.
-   */
   function undoDelete() {
     if (!lastDeleted) return;
 
@@ -487,9 +646,6 @@
     notifyFeedback('restored', 'Deleted photo restored to gallery.');
   }
 
-  /**
-   * Downloads the currently selected captured PNG photograph.
-   */
   function downloadSelected() {
     const selected = getSelectedCapture();
     if (!selected) {
@@ -510,9 +666,11 @@
 
   function setAutoSmileEnabled(enabled) {
     autoSmileEnabled = Boolean(enabled);
-    if (!autoSmileEnabled) {
-      hasCapturedCurrentSmile = false;
-    }
+    hasCapturedCurrentSmile = false;
+    window.SmileCaptureDetection?._internal?.resetStability?.();
+    lastTriggerReason = autoSmileEnabled
+      ? 'Auto-Smile enabled — stability reset'
+      : 'Auto-Smile disabled (manual shutter only)';
     if (typeof onAutoModeChangeFn === 'function') {
       onAutoModeChangeFn(autoSmileEnabled);
     }
@@ -529,10 +687,15 @@
       revokeItemUrl(lastDeleted.item);
       lastDeleted = null;
     }
+
+    if (audioCtx && typeof audioCtx.close === 'function') {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
   }
 
   /* ------------------------------------------------------------------------
-     7. INITIALIZATION
+     8. INITIALIZATION
      ------------------------------------------------------------------------ */
 
   function configure(options = {}) {
@@ -545,6 +708,9 @@
     galleryStripEl = options.galleryStrip || null;
     galleryCountEl = options.galleryCount || null;
     downloadBtn = options.downloadBtn || null;
+    deleteSelectedBtn = options.deleteSelectedBtn || null;
+    deleteSelectedLabelEl = options.deleteSelectedLabel || null;
+    savedPhotoBannerEl = options.savedPhotoBanner || null;
     undoBtn = options.undoBtn || null;
     retakeBtn = options.retakeBtn || null;
     viewGalleryBtn = options.viewGalleryBtn || null;
@@ -556,6 +722,8 @@
       typeof options.onCaptureFeedback === 'function' ? options.onCaptureFeedback : null;
     onAutoModeChangeFn =
       typeof options.onAutoModeChange === 'function' ? options.onAutoModeChange : null;
+    onMuteChangeFn =
+      typeof options.onMuteChange === 'function' ? options.onMuteChange : null;
 
     if (typeof options.initialAutoSmile === 'boolean') {
       autoSmileEnabled = options.initialAutoSmile;
@@ -569,12 +737,17 @@
 
   window.SmileCaptureGallery = {
     configure,
+    unlockAudio,
+    playShutterSound,
+    setMuted,
+    isMuted: () => isMuted,
     capturePhoto,
     handleDetectionUpdate,
     selectCapture,
     retakePhoto,
     viewGallery,
     requestDeleteCapture,
+    requestDeleteSelected,
     undoDelete,
     downloadSelected,
     setAutoSmileEnabled,
@@ -584,7 +757,9 @@
       isViewingSelectedPhoto,
       canUndo: Boolean(lastDeleted),
       autoSmileEnabled,
+      isMuted,
       pendingDeleteId,
+      lastTriggerReason,
       captures: captures.map((c) => ({
         id: c.id,
         filename: c.filename,

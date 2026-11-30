@@ -1,12 +1,46 @@
+/* ==========================================================================
+   SPEC SHEET CONSTANTS
+   Single source of truth for all detection, lighting, centering, and capture
+   thresholds. Sync this block when spec_sheet_vFinal.md is finalized.
+   ========================================================================== */
+window.SPEC_SHEET = {
+  frameResize: 480,
+  histogramEqualization: true,
+  lowLightThreshold: 45,
+  highLightThreshold: 220,
+
+  face: {
+    scaleFactor: 1.15,
+    minNeighbors: 5,
+    minSize: 100,
+  },
+
+  faceCenterToleranceX: 0.22,
+  faceCenterToleranceY: 0.22,
+  minCenteredFaceSize: 100,
+
+  smile: {
+    scaleFactor: 1.70,
+    minNeighbors: 22,
+    minSize: 25,
+  },
+
+  consecutiveSmileFrames: 6,
+  frameDecay: 1,
+  captureCooldown: 3000,
+  detectionIntervalMs: 120,
+  SAVE_MIRRORED: false,
+};
+
 /**
- * Smile Capture — Main Application Controller (Stages 2, 3, 4 & 5 Integration)
+ * Smile Capture — Main Application Controller
  *
  * Coordinates:
- *  - Stage 2: Webcam access via getUserMedia(), Start/Stop/Switch camera,
- *             mirrored preview, and user-friendly camera error handling.
- *  - Stage 3: OpenCV.js & Haar Cascade XML initialization status reporting.
- *  - Stage 4: Real-time face & smile detection loop lifecycle and UI state updates.
- *  - Stage 5: Manual & auto-smile capture, Retake, View Gallery, Delete/Undo, and Download.
+ *  - Webcam access via getUserMedia() into hidden raw <video>
+ *  - Mirrored live <canvas> preview rendering via requestAnimationFrame
+ *  - OpenCV.js & Haar Cascade XML initialization status reporting
+ *  - Real-time lighting cues, centering checks, and exact status pills
+ *  - Photo capture, shutter sound + mute toggle, gallery, and offline SW
  */
 
 (() => {
@@ -16,22 +50,31 @@
      1. DOM REFERENCES
      ------------------------------------------------------------------------ */
   const videoEl = document.getElementById('camera-video');
+  const previewCanvasEl = document.getElementById('preview-canvas');
+  const previewCtx = previewCanvasEl ? previewCanvasEl.getContext('2d') : null;
   const previewContainerEl = document.getElementById('camera-preview');
   const overlayCanvasEl = document.getElementById('detection-overlay');
   const capturedPreviewImgEl = document.getElementById('captured-preview-img');
   const shutterFlashEl = document.getElementById('shutter-flash');
   const smileProgressRingEl = document.getElementById('smile-progress-ring');
+  const faceGuideCircleEl = document.getElementById('face-guide-circle');
+  const savedPhotoBannerEl = document.getElementById('saved-photo-banner');
+  const backToCameraBtn = document.getElementById('back-to-camera-btn');
 
   const startBtn = document.getElementById('start-camera-btn');
+  const startCameraLabelEl = document.getElementById('start-camera-label');
   const stopBtn = document.getElementById('stop-camera-btn');
   const switchBtn = document.getElementById('switch-camera-btn');
 
-  const autoSmilePanelInput = document.getElementById('auto-smile-panel');
   const autoSmileCameraInput = document.getElementById('auto-smile-camera');
-  const autoModeBadgeEl = document.getElementById('auto-mode-badge');
+  const autoModeStateEl = document.getElementById('auto-mode-state');
   const shutterBtn = document.getElementById('shutter-btn');
+  const muteSoundBtn = document.getElementById('mute-sound-btn');
+  const muteSoundIconEl = document.getElementById('mute-sound-icon');
+  const muteSoundLabelEl = document.getElementById('mute-sound-label');
   const retakeBtn = document.getElementById('retake-btn');
-  const viewGalleryBtn = document.getElementById('view-gallery-btn');
+  const deleteSelectedBtn = document.getElementById('delete-selected-btn');
+  const deleteSelectedLabelEl = document.getElementById('delete-selected-label');
   const downloadBtn = document.getElementById('download-btn');
 
   const gallerySectionEl = document.getElementById('gallery-section');
@@ -39,35 +82,32 @@
   const galleryCountEl = document.getElementById('gallery-count');
   const undoBtn = document.getElementById('undo-btn');
 
-  // Existing status UI elements across header, left panel, preview, and controls
   const headerStatusDotEl = document.getElementById('header-status-dot');
   const headerStatusTextEl = document.getElementById('header-status-text');
-
-  const overviewStatusPillEl = document.getElementById('overview-status-pill');
-  const overviewStatusDescEl = document.getElementById('overview-status-desc');
+  const srAnnouncerEl = document.getElementById('sr-announcer');
 
   const cvStatusLabelEl = document.getElementById('cv-status-label');
   const cvStatusTextEl = document.getElementById('cv-status-text');
   const cvProgressTrackEl = document.getElementById('cv-progress-track');
   const cvProgressFillEl = document.getElementById('cv-progress-fill');
-  const chipOpenCVEl = document.getElementById('chip-opencv');
-  const chipFaceXmlEl = document.getElementById('chip-face-xml');
-  const chipSmileXmlEl = document.getElementById('chip-smile-xml');
+  const retryEngineBtn = document.getElementById('retry-engine-btn');
 
   const previewStatusDotEl = document.getElementById('preview-status-dot');
   const previewCameraLabelEl = document.getElementById('preview-camera-label');
-  const previewSpecTagEl = document.getElementById('preview-spec-tag');
+  const lightingBadgeEl = document.getElementById('lighting-badge');
+  const lightingIconEl = document.getElementById('lighting-icon');
+  const lightingTextEl = document.getElementById('lighting-text');
   const guideHintEl = document.getElementById('guide-hint');
 
   const previewStatusPillEl = document.getElementById('preview-status-pill');
   const previewStatusMessageEl = document.getElementById('preview-status-message');
 
-  const cameraIndicatorTextEl = document.getElementById('camera-indicator-text');
-  const stateItemIdleEl = document.getElementById('state-item-idle');
-  const stateItemFaceEl = document.getElementById('state-item-face');
-  const stateItemSmileEl = document.getElementById('state-item-smile');
-  const stateItemCapturedEl = document.getElementById('state-item-captured');
-  const stateItemErrorEl = document.getElementById('state-item-error');
+  const debugFaceEl = document.getElementById('debug-face');
+  const debugRoiEl = document.getElementById('debug-roi');
+  const debugSmilesEl = document.getElementById('debug-smiles');
+  const debugFramesEl = document.getElementById('debug-frames');
+  const debugStateEl = document.getElementById('debug-state');
+  const debugTriggerEl = document.getElementById('debug-trigger');
 
   /* ------------------------------------------------------------------------
      2. CAMERA & DETECTION STATE CONFIGURATION
@@ -83,76 +123,64 @@
 
   const STATUS_UI_CONFIG = {
     [CAMERA_STATES.OFF]: {
-      message: 'Camera is off.',
+      message: 'Click Start Camera to begin.',
       pillLabel: 'Idle',
       pillClass: 'state-pill--idle',
       dotClass: 'status-dot--muted',
-      headerText: 'Camera Off · Offline',
+      headerText: 'Camera Off · Local',
       previewLabel: 'Camera Off',
-      specLabel: 'Standby',
-      guideHint: 'Camera is off',
-      indicatorText: 'Camera Off',
-      activeListItem: 'idle',
+      guideHint: 'Start camera to begin',
+      startLabel: 'Start Camera',
     },
     [CAMERA_STATES.REQUESTING]: {
-      message: 'Requesting camera access...',
+      message: 'Allow camera access in your browser prompt.',
       pillLabel: 'Connecting',
       pillClass: 'state-pill--face-detected',
       dotClass: 'status-dot--amber',
       headerText: 'Requesting Access...',
       previewLabel: 'Requesting Camera...',
-      specLabel: 'Connecting',
       guideHint: 'Allow camera access',
-      indicatorText: 'Connecting...',
-      activeListItem: 'idle',
+      startLabel: 'Connecting...',
     },
     [CAMERA_STATES.RUNNING]: {
-      message: 'Camera ready.',
-      pillLabel: 'Camera ready',
+      message: 'Center your face inside the circle and smile.',
+      pillLabel: 'Center face',
       pillClass: 'state-pill--face-detected',
       dotClass: 'status-dot--green',
-      headerText: 'Camera Ready · Live',
+      headerText: 'Camera Active · Live',
       previewLabel: 'Camera Active',
-      specLabel: 'Live',
       guideHint: 'Center face in circle',
-      indicatorText: 'Live',
-      activeListItem: 'idle',
+      startLabel: 'Start Camera',
     },
     [CAMERA_STATES.DENIED]: {
-      message: 'Camera permission denied.',
-      pillLabel: 'Camera error',
+      message: 'Camera permission blocked. Allow camera access in browser site settings, then try again.',
+      pillLabel: 'Camera blocked',
       pillClass: 'state-pill--error',
       dotClass: 'status-dot--error',
       headerText: 'Permission Denied',
       previewLabel: 'Access Denied',
-      specLabel: 'Blocked',
       guideHint: 'Allow camera in browser settings',
-      indicatorText: 'Access Denied',
-      activeListItem: 'error',
+      startLabel: 'Try Again',
     },
     [CAMERA_STATES.UNAVAILABLE]: {
-      message: 'No camera detected.',
-      pillLabel: 'Camera error',
+      message: 'No camera detected. Connect a webcam and click Try Again.',
+      pillLabel: 'No camera',
       pillClass: 'state-pill--error',
       dotClass: 'status-dot--error',
       headerText: 'No Camera Detected',
       previewLabel: 'No Camera',
-      specLabel: 'Unavailable',
       guideHint: 'Connect a camera and try again',
-      indicatorText: 'No Device',
-      activeListItem: 'error',
+      startLabel: 'Try Again',
     },
     [CAMERA_STATES.ERROR]: {
-      message: 'Camera error.',
+      message: 'Unable to open camera. Close other apps using the camera and try again.',
       pillLabel: 'Camera error',
       pillClass: 'state-pill--error',
       dotClass: 'status-dot--error',
       headerText: 'Camera Error',
       previewLabel: 'Camera Error',
-      specLabel: 'Error',
       guideHint: 'Unable to start camera',
-      indicatorText: 'Cam Error',
-      activeListItem: 'error',
+      startLabel: 'Try Again',
     },
   };
 
@@ -179,6 +207,11 @@
       '<circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>' +
       '<path d="M6.5 10.2L8.9 12.6L13.6 7.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
       '</svg>',
+    warning:
+      '<svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
+      '<circle cx="10" cy="10" r="4" stroke="currentColor" stroke-width="1.8"/>' +
+      '<path d="M10 2.8V4.4M10 15.6V17.2M2.8 10H4.4M15.6 10H17.2M4.9 4.9L6 6M14 14L15.1 15.1M15.1 4.9L14 6M6 14L4.9 15.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>' +
+      '</svg>',
     error:
       '<svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
       '<path d="M10 3.5L17 16H3L10 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>' +
@@ -195,13 +228,128 @@
   let requestCounter = 0;
   let captureBannerUntil = 0;
   let captureBannerTimerId = null;
+  let renderRafId = null;
+
   let lastRenderedStateKey = null;
   let lastProgressPct = null;
   let lastStabilityText = null;
+  let lastAnnouncedText = '';
+  let lastAnnouncedTime = 0;
 
   /* ------------------------------------------------------------------------
-     3. UI SYNCHRONIZATION HELPERS
+     3. MIRRORED <canvas> RENDER LOOP (FROM HIDDEN RAW <video>)
      ------------------------------------------------------------------------ */
+
+  function clearPreviewCanvas() {
+    if (!previewCanvasEl || !previewCtx) return;
+    previewCtx.clearRect(0, 0, previewCanvasEl.width, previewCanvasEl.height);
+  }
+
+  /**
+   * Renders the raw hidden <video> onto #preview-canvas using object-fit: cover
+   * geometry and horizontal mirroring for the front-facing camera.
+   */
+  function drawPreviewFrame() {
+    if (!previewCanvasEl || !previewCtx || !previewContainerEl || !videoEl) return;
+    if (!activeStream || videoEl.readyState < 2 || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) {
+      return;
+    }
+
+    const viewW = previewContainerEl.clientWidth;
+    const viewH = previewContainerEl.clientHeight;
+    if (viewW <= 0 || viewH <= 0) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(viewW * dpr);
+    const targetH = Math.round(viewH * dpr);
+
+    if (previewCanvasEl.width !== targetW || previewCanvasEl.height !== targetH) {
+      previewCanvasEl.width = targetW;
+      previewCanvasEl.height = targetH;
+    }
+
+    const videoAspect = videoEl.videoWidth / videoEl.videoHeight;
+    const viewAspect = viewW / viewH;
+
+    let renderW;
+    let renderH;
+    let offsetX;
+    let offsetY;
+
+    if (videoAspect > viewAspect) {
+      renderH = viewH;
+      renderW = viewH * videoAspect;
+      offsetX = (viewW - renderW) / 2;
+      offsetY = 0;
+    } else {
+      renderW = viewW;
+      renderH = viewW / videoAspect;
+      offsetX = 0;
+      offsetY = (viewH - renderH) / 2;
+    }
+
+    const isFrontCamera = currentFacingMode !== 'environment';
+
+    previewCtx.save();
+    previewCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    previewCtx.clearRect(0, 0, viewW, viewH);
+
+    if (isFrontCamera) {
+      previewCtx.translate(viewW, 0);
+      previewCtx.scale(-1, 1);
+    }
+
+    previewCtx.drawImage(videoEl, offsetX, offsetY, renderW, renderH);
+    previewCtx.restore();
+  }
+
+  function startPreviewRenderLoop() {
+    if (renderRafId !== null) return;
+
+    const renderTick = () => {
+      if (!activeStream) {
+        renderRafId = null;
+        return;
+      }
+      if (!document.hidden) {
+        drawPreviewFrame();
+      }
+      renderRafId = window.requestAnimationFrame(renderTick);
+    };
+
+    renderRafId = window.requestAnimationFrame(renderTick);
+  }
+
+  function stopPreviewRenderLoop() {
+    if (renderRafId !== null) {
+      window.cancelAnimationFrame(renderRafId);
+      renderRafId = null;
+    }
+    clearPreviewCanvas();
+  }
+
+  /* ------------------------------------------------------------------------
+     4. UI SYNCHRONIZATION HELPERS
+     ------------------------------------------------------------------------ */
+
+  function announceToScreenReader(text, force = false) {
+    if (!srAnnouncerEl || !text) return;
+    const now = Date.now();
+    if (!force && text === lastAnnouncedText && now - lastAnnouncedTime < 2500) {
+      return;
+    }
+    if (!force && now - lastAnnouncedTime < 900) {
+      return;
+    }
+    lastAnnouncedText = text;
+    lastAnnouncedTime = now;
+    srAnnouncerEl.textContent = '';
+    window.requestAnimationFrame(() => {
+      if (srAnnouncerEl) {
+        srAnnouncerEl.textContent = text;
+      }
+    });
+  }
 
   function updatePill(pillEl, pillClass, label, iconKey) {
     if (!pillEl) return;
@@ -220,14 +368,55 @@
     }
   }
 
-  function setActiveStateListItem(activeKey) {
-    if (stateItemIdleEl) stateItemIdleEl.classList.toggle('state-item--active', activeKey === 'idle');
-    if (stateItemFaceEl) stateItemFaceEl.classList.toggle('state-item--active', activeKey === 'face');
-    if (stateItemSmileEl) stateItemSmileEl.classList.toggle('state-item--active', activeKey === 'smile');
-    if (stateItemCapturedEl) {
-      stateItemCapturedEl.classList.toggle('state-item--active', activeKey === 'captured');
+  function updateFaceGuideVisual(mode) {
+    if (!faceGuideCircleEl) return;
+    faceGuideCircleEl.classList.toggle('face-guide-circle--centered', mode === 'centered');
+    faceGuideCircleEl.classList.toggle('face-guide-circle--smiling', mode === 'smiling');
+    faceGuideCircleEl.classList.toggle('face-guide-circle--warning', mode === 'warning');
+  }
+
+  function updateLightingBadge(isRunning, lightingStatus) {
+    if (!lightingBadgeEl || !lightingTextEl) return;
+
+    if (!isRunning) {
+      lightingBadgeEl.className = 'lighting-badge lighting-badge--neutral';
+      lightingTextEl.textContent = 'Light: Standby';
+      if (lightingIconEl) {
+        lightingIconEl.innerHTML =
+          '<circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.6"/>' +
+          '<path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+      }
+      return;
     }
-    if (stateItemErrorEl) stateItemErrorEl.classList.toggle('state-item--active', activeKey === 'error');
+
+    if (lightingStatus === 'too_dark') {
+      lightingBadgeEl.className = 'lighting-badge lighting-badge--warning';
+      lightingTextEl.textContent = 'Too dark';
+      if (lightingIconEl) {
+        lightingIconEl.innerHTML =
+          '<path d="M13.8 12.6A5.5 5.5 0 0 1 7.4 6.2a5.5 5.5 0 1 0 6.4 6.4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>';
+      }
+      return;
+    }
+
+    if (lightingStatus === 'too_bright') {
+      lightingBadgeEl.className = 'lighting-badge lighting-badge--warning';
+      lightingTextEl.textContent = 'Too bright';
+      if (lightingIconEl) {
+        lightingIconEl.innerHTML =
+          '<path d="M10 3.5L17 16H3L10 3.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>' +
+          '<path d="M10 8.2V11.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+      }
+      return;
+    }
+
+    lightingBadgeEl.className = 'lighting-badge lighting-badge--good';
+    lightingTextEl.textContent = 'Good light';
+    if (lightingIconEl) {
+      lightingIconEl.innerHTML =
+        '<circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.6"/>' +
+        '<path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+    }
   }
 
   function updateSmileProgressUI(smileFrameCount, requiredFrames, showStability) {
@@ -241,44 +430,37 @@
     }
 
     if (showStability && window.SmileCaptureCascades?.areClassifiersReady()) {
-      const nextText = `${smileFrameCount} / ${requiredFrames} frames`;
+      const autoOn = window.SmileCaptureGallery?.getState?.().autoSmileEnabled ?? true;
+      const nextText = autoOn
+        ? `${smileFrameCount} / ${requiredFrames} frames`
+        : 'Paused (Manual mode)';
       if (lastStabilityText !== nextText) {
         lastStabilityText = nextText;
-        if (cvStatusLabelEl) cvStatusLabelEl.textContent = 'Smile stability';
+        if (cvStatusLabelEl) cvStatusLabelEl.textContent = 'Smile progress';
         if (cvStatusTextEl) cvStatusTextEl.textContent = nextText;
         if (cvProgressFillEl) cvProgressFillEl.style.width = `${pct}%`;
-        if (cvProgressTrackEl) cvProgressTrackEl.setAttribute('aria-valuenow', String(pct));
+        if (cvProgressTrackEl) {
+          cvProgressTrackEl.setAttribute('aria-valuenow', String(pct));
+          cvProgressTrackEl.setAttribute(
+            'aria-valuetext',
+            autoOn ? `${smileFrameCount} of ${requiredFrames} smile frames` : 'Auto-smile paused'
+          );
+        }
       }
     }
   }
 
-  function updateMirrorAndLensUI(isRunning) {
+  function updateMirrorAndLensUI(isRunning, lightingStatus) {
     const isFrontCamera = currentFacingMode !== 'environment';
-
-    if (videoEl) {
-      videoEl.classList.toggle('camera-video--mirrored', isFrontCamera);
-    }
-
     window.SmileCaptureDetection?.setMirrored(isFrontCamera);
+
+    updateLightingBadge(isRunning, lightingStatus);
 
     if (!isRunning) return;
 
-    const lensName = isFrontCamera ? 'Front Lens' : 'Rear Lens';
-    const mirrorLabel = isFrontCamera ? 'Mirrored' : 'Standard';
-
+    const lensName = isFrontCamera ? 'Front Camera' : 'Rear Camera';
     if (previewCameraLabelEl) {
-      previewCameraLabelEl.textContent = `Camera Ready · ${lensName}`;
-    }
-
-    if (previewSpecTagEl) {
-      const settings = activeStream?.getVideoTracks()?.[0]?.getSettings?.();
-      const resTag =
-        settings?.width && settings?.height ? `${settings.width}×${settings.height}` : 'Live';
-      previewSpecTagEl.textContent = `${resTag} · ${mirrorLabel}`;
-    }
-
-    if (cameraIndicatorTextEl) {
-      cameraIndicatorTextEl.textContent = isFrontCamera ? 'Front Cam · Live' : 'Rear Cam · Live';
+      previewCameraLabelEl.textContent = `${lensName} · Live`;
     }
   }
 
@@ -298,26 +480,23 @@
     updateStatusDot(headerStatusDotEl, config.dotClass);
     if (headerStatusTextEl) headerStatusTextEl.textContent = config.headerText;
 
-    updatePill(overviewStatusPillEl, config.pillClass, config.pillLabel, iconKey);
-    if (overviewStatusDescEl) overviewStatusDescEl.textContent = config.message;
-
     updateStatusDot(previewStatusDotEl, config.dotClass);
     if (previewCameraLabelEl) previewCameraLabelEl.textContent = config.previewLabel;
-    if (previewSpecTagEl) previewSpecTagEl.textContent = config.specLabel;
     if (guideHintEl) guideHintEl.textContent = customHint || config.guideHint;
 
     updatePill(previewStatusPillEl, config.pillClass, config.pillLabel, iconKey);
     if (previewStatusMessageEl) previewStatusMessageEl.textContent = config.message;
 
-    if (cameraIndicatorTextEl) cameraIndicatorTextEl.textContent = config.indicatorText;
-
     if (previewContainerEl) {
       previewContainerEl.classList.toggle('is-live', isRunning);
     }
 
-    setActiveStateListItem(config.activeListItem);
+    if (!isRunning) {
+      updateFaceGuideVisual('idle');
+    }
 
     if (startBtn) startBtn.disabled = isRunning || isRequesting;
+    if (startCameraLabelEl) startCameraLabelEl.textContent = config.startLabel;
     if (stopBtn) stopBtn.disabled = !isRunning && !isRequesting;
     if (switchBtn) {
       const canSwitch = isRunning && videoDevices.length > 1;
@@ -330,32 +509,47 @@
     }
 
     if (!isRunning) {
-      updateSmileProgressUI(0, 6, Boolean(activeStream));
+      updateSmileProgressUI(0, window.SPEC_SHEET.consecutiveSmileFrames, Boolean(activeStream));
+      updateDebugPanel({
+        state: 'IDLE',
+        faceDetected: false,
+        mouthRoi: null,
+        rawSmileCount: 0,
+        validSmileCount: 0,
+        smileFrameCount: 0,
+        requiredFrames: window.SPEC_SHEET.consecutiveSmileFrames,
+      });
     }
 
     updateMirrorAndLensUI(isRunning);
+
+    if (state !== CAMERA_STATES.OFF) {
+      announceToScreenReader(config.message);
+    }
   }
 
   /* ------------------------------------------------------------------------
-     4. STAGE 3 (OPENCV & CASCADE INITIALIZATION) UI UPDATES
+     5. OPENCV & CASCADE INITIALIZATION UI UPDATES
      ------------------------------------------------------------------------ */
-
-  function setChipState(chipEl, state) {
-    if (!chipEl) return;
-    chipEl.classList.toggle('cv-chip--ready', state === 'ready');
-    chipEl.classList.toggle('cv-chip--error', state === 'error');
-  }
 
   function handleCascadeStatus(status) {
     const isFailed = status.step === 'failed';
     const isReady = status.step === 'ready';
 
+    if (retryEngineBtn) {
+      retryEngineBtn.hidden = !isFailed;
+    }
+
     if (cvStatusLabelEl) {
-      cvStatusLabelEl.textContent = isReady ? 'Smile stability' : 'Detection engine';
+      cvStatusLabelEl.textContent = isReady ? 'Smile progress' : 'Detection engine';
     }
 
     if (cvStatusTextEl) {
-      cvStatusTextEl.textContent = isReady ? 'Classifiers ready · 0 / 6' : status.message;
+      cvStatusTextEl.textContent = isReady
+        ? `Ready · 0 / ${window.SPEC_SHEET.consecutiveSmileFrames} frames`
+        : isFailed
+          ? 'Setup failed'
+          : `${status.message} ${status.progress || 0}%`;
     }
 
     if (cvProgressFillEl) {
@@ -363,39 +557,78 @@
     }
 
     if (cvProgressTrackEl) {
-      cvProgressTrackEl.setAttribute('aria-valuenow', String(isReady ? 0 : status.progress || 0));
+      const val = isReady ? 0 : status.progress || 0;
+      cvProgressTrackEl.setAttribute('aria-valuenow', String(val));
+      cvProgressTrackEl.setAttribute(
+        'aria-valuetext',
+        isReady ? 'Smile detection ready' : `${status.message} ${val} percent`
+      );
     }
 
-    setChipState(chipOpenCVEl, status.opencvReady ? 'ready' : isFailed ? 'error' : 'pending');
-    setChipState(
-      chipFaceXmlEl,
-      status.faceReady ? 'ready' : isFailed && status.opencvReady && !status.faceReady ? 'error' : 'pending'
-    );
-    setChipState(
-      chipSmileXmlEl,
-      status.smileReady
-        ? 'ready'
-        : isFailed && status.opencvReady && status.faceReady && !status.smileReady
-          ? 'error'
-          : 'pending'
-    );
-
-    if (isFailed && status.detail) {
-      if (cvStatusTextEl) cvStatusTextEl.textContent = `${status.message} ${status.detail}`;
+    if (isFailed) {
+      const errorMsg = status.detail
+        ? `Smile detection failed to load (${status.detail}). Click Retry Setup or use Take Photo manually.`
+        : 'Smile detection failed to load. Click Retry Setup or use Take Photo manually.';
+      if (previewStatusMessageEl) previewStatusMessageEl.textContent = errorMsg;
+      announceToScreenReader(errorMsg, true);
     }
 
-    // If camera was already started while OpenCV was still loading, begin detection now
     if (isReady && activeStream) {
       window.SmileCaptureDetection?.startDetection();
     }
   }
 
   /* ------------------------------------------------------------------------
-     5. STAGE 4 (DETECTION STATE) UI UPDATES
+     6. DETECTION STATE & LIGHTING CUE UI UPDATES
      ------------------------------------------------------------------------ */
 
+  function formatLightingCue(lightingStatus) {
+    if (lightingStatus === 'too_dark') return 'Too dark — add more light';
+    if (lightingStatus === 'too_bright') return 'Too bright — reduce glare';
+    return 'Good light';
+  }
+
+  function updateDebugPanel(info) {
+    if (debugFaceEl) {
+      debugFaceEl.textContent = info.faceDetected
+        ? info.isFaceWellPositioned
+          ? 'Yes (centered)'
+          : 'Yes (off-center)'
+        : 'No';
+    }
+    if (debugRoiEl) {
+      const r = info.mouthRoi;
+      debugRoiEl.textContent = r ? `x=${r.x}, y=${r.y}, ${r.width}×${r.height}` : '—';
+    }
+    if (debugSmilesEl) {
+      const raw = info.rawSmileCount ?? 0;
+      const valid = info.validSmileCount ?? 0;
+      debugSmilesEl.textContent = `${valid} valid (${raw} raw)`;
+    }
+    if (debugFramesEl) {
+      const count = info.smileFrameCount ?? 0;
+      const req = info.requiredFrames ?? window.SPEC_SHEET.consecutiveSmileFrames;
+      debugFramesEl.textContent = `${count} / ${req}`;
+    }
+    if (debugStateEl) {
+      debugStateEl.textContent = info.state || 'IDLE';
+    }
+    if (debugTriggerEl) {
+      const reason = window.SmileCaptureGallery?.getState?.().lastTriggerReason;
+      debugTriggerEl.textContent = reason || 'Idle — waiting for camera';
+    }
+  }
+
   function handleDetectionStateChange(info) {
-    const { state, smileFrameCount, requiredFrames } = info;
+    const {
+      state,
+      smileFrameCount,
+      requiredFrames,
+      lightingStatus = 'good',
+      faceDetected = false,
+      isFaceWellPositioned = false,
+    } = info;
+
     if (!activeStream && state !== 'IDLE') return;
 
     const STATES = window.SmileCaptureDetection?.DETECTION_STATES;
@@ -403,66 +636,99 @@
 
     updateSmileProgressUI(smileFrameCount, requiredFrames, Boolean(activeStream));
 
-    // Forward detection updates to Stage 5 automatic smile capture manager
-    window.SmileCaptureGallery?.handleDetectionUpdate(info);
+    if (activeStream) {
+      updateMirrorAndLensUI(true, lightingStatus);
+    }
 
-    // Keep temporary capture confirmation banner visible briefly without halting detection
+    window.SmileCaptureGallery?.handleDetectionUpdate(info);
+    updateDebugPanel(info);
+
     if (Date.now() < captureBannerUntil && state !== STATES.IDLE) {
       return;
     }
 
-    const renderKey = `${state}|${state === STATES.SMILE_DETECTED ? smileFrameCount : ''}`;
+    const renderKey = `${state}|${lightingStatus}|${faceDetected}|${isFaceWellPositioned}|${
+      state === STATES.SMILE_DETECTED ? smileFrameCount : ''
+    }`;
     if (lastRenderedStateKey === renderKey) {
       return;
     }
     lastRenderedStateKey = renderKey;
 
+    const lightingText = formatLightingCue(lightingStatus);
+    const autoOn = window.SmileCaptureGallery?.getState?.().autoSmileEnabled ?? true;
+
     switch (state) {
       case STATES.IDLE:
-        // Only reset to Camera is off if stream is actually stopped
         if (!activeStream && !isRequestingCamera) {
           setCameraUIState(CAMERA_STATES.OFF);
         }
         break;
 
       case STATES.CAMERA_READY:
-        updatePill(overviewStatusPillEl, 'state-pill--idle', 'Camera ready', 'ready');
-        updatePill(previewStatusPillEl, 'state-pill--idle', 'Camera ready', 'ready');
-        if (overviewStatusDescEl) overviewStatusDescEl.textContent = 'Camera ready · Awaiting face.';
-        if (previewStatusMessageEl) previewStatusMessageEl.textContent = 'Camera ready · Awaiting face.';
-        setActiveStateListItem('idle');
+        if (lightingStatus === 'too_dark' && !faceDetected) {
+          updatePill(previewStatusPillEl, 'state-pill--warning', 'Too dark', 'warning');
+          updateFaceGuideVisual('warning');
+          if (previewStatusMessageEl) {
+            previewStatusMessageEl.textContent = 'Too dark — add more light so your face is visible.';
+          }
+          announceToScreenReader('Too dark. Add more light.');
+        } else if (lightingStatus === 'too_bright' && !faceDetected) {
+          updatePill(previewStatusPillEl, 'state-pill--warning', 'Too bright', 'warning');
+          updateFaceGuideVisual('warning');
+          if (previewStatusMessageEl) {
+            previewStatusMessageEl.textContent = 'Too bright — reduce direct glare behind or in front of you.';
+          }
+          announceToScreenReader('Too bright. Reduce glare.');
+        } else {
+          updatePill(previewStatusPillEl, 'state-pill--idle', 'Center face', 'ready');
+          updateFaceGuideVisual('idle');
+          const msg = faceDetected
+            ? `${lightingText} · Move closer and center your face in the circle.`
+            : `${lightingText} · Position your face inside the circle.`;
+          if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
+          announceToScreenReader(faceDetected ? 'Move closer and center your face.' : 'Position your face in the circle.');
+        }
         break;
 
-      case STATES.FACE_DETECTED:
-        updatePill(overviewStatusPillEl, 'state-pill--face-detected', 'Face detected', 'ready');
-        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Face detected', 'ready');
-        if (overviewStatusDescEl) overviewStatusDescEl.textContent = 'Good lighting · Face centered.';
-        if (previewStatusMessageEl) previewStatusMessageEl.textContent = 'Good lighting · Face centered.';
-        setActiveStateListItem('face');
+      case STATES.FACE_DETECTED: {
+        const pillClass =
+          lightingStatus === 'good' ? 'state-pill--face-detected' : 'state-pill--warning';
+        const iconKey = lightingStatus === 'good' ? 'ready' : 'warning';
+        updatePill(previewStatusPillEl, pillClass, 'Face detected', iconKey);
+        updateFaceGuideVisual(lightingStatus === 'good' ? 'centered' : 'warning');
+        const msg =
+          lightingStatus === 'good'
+            ? autoOn
+              ? 'Good light · Face centered. Smile naturally to capture.'
+              : 'Face centered. Press Take Photo when ready.'
+            : `${lightingText} · Face centered.`;
+        if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
+        announceToScreenReader(autoOn ? 'Face centered. Smile to capture.' : 'Face centered.');
         break;
+      }
 
-      case STATES.SMILE_DETECTED:
-        updatePill(overviewStatusPillEl, 'state-pill--face-detected', 'Smile detected', 'smile');
-        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Smile detected', 'smile');
-        if (overviewStatusDescEl) {
-          overviewStatusDescEl.textContent = `Hold smile · ${smileFrameCount} / ${requiredFrames} frames.`;
+      case STATES.SMILE_DETECTED: {
+        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Hold smile...', 'smile');
+        updateFaceGuideVisual('smiling');
+        const msg = autoOn
+          ? `Hold your smile... (${smileFrameCount} / ${requiredFrames})`
+          : `Smile detected (${smileFrameCount} / ${requiredFrames}) · Auto-Smile is off`;
+        if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
+        if (smileFrameCount === 1) {
+          announceToScreenReader(autoOn ? 'Smile detected. Hold steady.' : 'Smile detected.');
         }
-        if (previewStatusMessageEl) {
-          previewStatusMessageEl.textContent = `Hold smile · ${smileFrameCount} / ${requiredFrames} frames.`;
-        }
-        setActiveStateListItem('face');
         break;
+      }
 
       case STATES.SMILE_LOCKED:
-        updatePill(overviewStatusPillEl, 'state-pill--smile-locked', 'Smile locked', 'smile');
         updatePill(previewStatusPillEl, 'state-pill--smile-locked', 'Smile locked', 'smile');
-        if (overviewStatusDescEl) {
-          overviewStatusDescEl.textContent = 'Smile locked · Detection sustained.';
-        }
+        updateFaceGuideVisual('smiling');
         if (previewStatusMessageEl) {
-          previewStatusMessageEl.textContent = 'Smile locked · Detection sustained.';
+          previewStatusMessageEl.textContent = autoOn
+            ? 'Smile locked · Capturing selfie!'
+            : 'Smile locked · Press Take Photo or turn on Auto-Smile.';
         }
-        setActiveStateListItem('smile');
         break;
 
       default:
@@ -471,29 +737,56 @@
   }
 
   /* ------------------------------------------------------------------------
-     5B. STAGE 5 (CAPTURE FEEDBACK & AUTO-SMILE TOGGLE SYNC)
+     7. CAPTURE FEEDBACK, AUTO-SMILE SYNC & SHUTTER MUTE UI
      ------------------------------------------------------------------------ */
 
   function syncAutoSmileControls(enabled) {
-    if (autoSmilePanelInput) autoSmilePanelInput.checked = enabled;
     if (autoSmileCameraInput) autoSmileCameraInput.checked = enabled;
-    if (autoModeBadgeEl) {
-      autoModeBadgeEl.textContent = enabled ? 'Auto-Smile: On' : 'Auto-Smile: Off';
+    if (autoModeStateEl) {
+      autoModeStateEl.textContent = enabled ? 'On' : 'Off';
+      autoModeStateEl.classList.toggle('control-toggle-state--off', !enabled);
+    }
+    lastStabilityText = null;
+    if (activeStream) {
+      const det = window.SmileCaptureDetection?.getState?.();
+      if (det) {
+        updateSmileProgressUI(det.smileFrameCount, det.requiredFrames, true);
+        if (debugFramesEl) debugFramesEl.textContent = `${det.smileFrameCount} / ${det.requiredFrames}`;
+      }
+    }
+    if (debugTriggerEl) {
+      const reason = window.SmileCaptureGallery?.getState?.().lastTriggerReason;
+      if (reason) debugTriggerEl.textContent = reason;
     }
   }
 
-  function showStatusNotice(pillClass, pillLabel, iconKey, message, activeItemKey, durationMs = 0) {
+  function syncMuteUI(muted) {
+    if (!muteSoundBtn) return;
+    muteSoundBtn.setAttribute('aria-pressed', String(muted));
+    muteSoundBtn.setAttribute('aria-label', muted ? 'Unmute shutter sound' : 'Mute shutter sound');
+    muteSoundBtn.title = muted ? 'Shutter sound muted' : 'Shutter sound on';
+
+    if (muteSoundLabelEl) {
+      muteSoundLabelEl.textContent = muted ? 'Muted' : 'Sound On';
+    }
+
+    if (muteSoundIconEl) {
+      muteSoundIconEl.innerHTML = muted
+        ? '<path d="M3.5 8.2H6.5L10.5 4.8V15.2L6.5 11.8H3.5V8.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13.5 7.5L17.5 12.5M17.5 7.5L13.5 12.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'
+        : '<path d="M3.5 8.2H6.5L10.5 4.8V15.2L6.5 11.8H3.5V8.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M13.5 7.2C14.4 8 14.9 9 14.9 10C14.9 11 14.4 12 13.5 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.6 5.2C17 6.5 17.7 8.2 17.7 10C17.7 11.8 17 13.5 15.6 14.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>';
+    }
+  }
+
+  function showStatusNotice(pillClass, pillLabel, iconKey, message, durationMs = 0) {
     if (captureBannerTimerId !== null) {
       window.clearTimeout(captureBannerTimerId);
       captureBannerTimerId = null;
     }
     lastRenderedStateKey = null;
 
-    updatePill(overviewStatusPillEl, pillClass, pillLabel, iconKey);
     updatePill(previewStatusPillEl, pillClass, pillLabel, iconKey);
-    if (overviewStatusDescEl) overviewStatusDescEl.textContent = message;
     if (previewStatusMessageEl) previewStatusMessageEl.textContent = message;
-    if (activeItemKey) setActiveStateListItem(activeItemKey);
+    announceToScreenReader(message, true);
 
     if (durationMs > 0) {
       captureBannerUntil = Date.now() + durationMs;
@@ -510,30 +803,36 @@
   }
 
   function handleCaptureFeedback({ type, message }) {
+    if (debugTriggerEl) {
+      const reason = window.SmileCaptureGallery?.getState?.().lastTriggerReason;
+      if (reason) debugTriggerEl.textContent = reason;
+    }
     switch (type) {
       case 'captured':
-        showStatusNotice('state-pill--captured', 'Captured', 'captured', message, 'captured', 1800);
+        showStatusNotice('state-pill--captured', 'Captured!', 'captured', message, 2000);
         break;
       case 'no-camera':
-        showStatusNotice('state-pill--error', 'Camera off', 'error', message, 'idle', 2000);
+        showStatusNotice('state-pill--error', 'Camera off', 'error', message, 2200);
         break;
       case 'confirm-delete':
-        showStatusNotice('state-pill--error', 'Confirm delete', 'error', message, null, 2500);
+        showStatusNotice('state-pill--warning', 'Confirm delete', 'warning', message, 3000);
         break;
       case 'deleted':
-        showStatusNotice('state-pill--idle', 'Deleted', 'idle', message, null, 2200);
+        showStatusNotice('state-pill--idle', 'Deleted', 'idle', message, 2400);
         break;
       case 'restored':
-        showStatusNotice('state-pill--face-detected', 'Restored', 'ready', message, null, 1800);
+        showStatusNotice('state-pill--face-detected', 'Restored', 'ready', message, 2000);
         break;
       case 'downloaded':
+        showStatusNotice('state-pill--captured', 'Downloaded', 'captured', message, 2000);
+        break;
       case 'retake':
-        showStatusNotice('state-pill--face-detected', 'Ready', 'ready', message, null, 1600);
+        showStatusNotice('state-pill--face-detected', 'Center face', 'ready', message, 1600);
         break;
       case 'empty-gallery':
       case 'no-selection':
       case 'error':
-        showStatusNotice('state-pill--idle', 'Notice', 'idle', message, null, 1800);
+        showStatusNotice('state-pill--idle', 'Notice', 'idle', message, 1800);
         break;
       default:
         break;
@@ -541,11 +840,12 @@
   }
 
   /* ------------------------------------------------------------------------
-     6. STAGE 2 WEBCAM STREAM MANAGEMENT
+     8. WEBCAM STREAM MANAGEMENT (HIDDEN RAW <video> -> MIRRORED <canvas>)
      ------------------------------------------------------------------------ */
 
   function releaseActiveStream() {
     window.SmileCaptureDetection?.stopDetection();
+    stopPreviewRenderLoop();
     lastRenderedStateKey = null;
     lastStabilityText = null;
 
@@ -649,6 +949,9 @@
   async function startCamera(options = {}) {
     if (isRequestingCamera) return;
 
+    // Unlock Web Audio on first user gesture so auto-capture shutter sound works
+    window.SmileCaptureGallery?.unlockAudio();
+
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       setCameraUIState(
         CAMERA_STATES.ERROR,
@@ -737,8 +1040,8 @@
     await refreshVideoDevices();
     isRequestingCamera = false;
     setCameraUIState(CAMERA_STATES.RUNNING);
+    startPreviewRenderLoop();
 
-    // Start Stage 4 detection loop if Stage 3 classifiers are ready
     if (window.SmileCaptureCascades?.areClassifiersReady()) {
       window.SmileCaptureDetection?.startDetection();
     }
@@ -787,8 +1090,21 @@
   }
 
   /* ------------------------------------------------------------------------
-     7. INITIALIZATION & EVENT LISTENERS
+     9. SERVICE WORKER REGISTRATION & INITIALIZATION
      ------------------------------------------------------------------------ */
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    const { protocol, hostname } = window.location || {};
+    const isSecure =
+      protocol === 'https:' || hostname === 'localhost' || hostname === '127.0.0.1';
+    if (!isSecure) return;
+
+    navigator.serviceWorker.register('./sw.js').catch(() => {
+      // Service worker registration failure should not disrupt foreground app
+    });
+  }
+
   if (window.SmileCaptureDetection) {
     window.SmileCaptureDetection.configure({
       video: videoEl,
@@ -799,11 +1115,7 @@
   }
 
   if (window.SmileCaptureGallery) {
-    const initialAuto = autoSmileCameraInput
-      ? autoSmileCameraInput.checked
-      : autoSmilePanelInput
-        ? autoSmilePanelInput.checked
-        : true;
+    const initialAuto = autoSmileCameraInput ? autoSmileCameraInput.checked : true;
 
     syncAutoSmileControls(initialAuto);
 
@@ -816,56 +1128,21 @@
       galleryStrip: galleryStripEl,
       galleryCount: galleryCountEl,
       downloadBtn,
+      deleteSelectedBtn,
+      deleteSelectedLabel: deleteSelectedLabelEl,
+      savedPhotoBanner: savedPhotoBannerEl,
       undoBtn,
       retakeBtn,
-      viewGalleryBtn,
       initialAutoSmile: initialAuto,
       isCameraLive: () => Boolean(activeStream),
       isMirrored: () => currentFacingMode !== 'environment',
       startCamera: () => startCamera({ facingMode: currentFacingMode }),
       onCaptureFeedback: handleCaptureFeedback,
       onAutoModeChange: syncAutoSmileControls,
+      onMuteChange: syncMuteUI,
     });
+    syncMuteUI(window.SmileCaptureGallery.isMuted());
   }
-
-  if (shutterBtn) {
-    shutterBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.capturePhoto('manual');
-    });
-  }
-
-  if (retakeBtn) {
-    retakeBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.retakePhoto();
-    });
-  }
-
-  if (viewGalleryBtn) {
-    viewGalleryBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.viewGallery();
-    });
-  }
-
-  if (downloadBtn) {
-    downloadBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.downloadSelected();
-    });
-  }
-
-  if (undoBtn) {
-    undoBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.undoDelete();
-    });
-  }
-
-  [autoSmilePanelInput, autoSmileCameraInput].forEach((checkbox) => {
-    if (!checkbox) return;
-    checkbox.addEventListener('change', (event) => {
-      const enabled = Boolean(event.target.checked);
-      syncAutoSmileControls(enabled);
-      window.SmileCaptureGallery?.setAutoSmileEnabled(enabled);
-    });
-  });
 
   if (startBtn) {
     startBtn.addEventListener('click', () => {
@@ -881,6 +1158,76 @@
     switchBtn.addEventListener('click', switchCamera);
   }
 
+  if (shutterBtn) {
+    shutterBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.capturePhoto('manual');
+    });
+  }
+
+  if (muteSoundBtn) {
+    muteSoundBtn.addEventListener('click', () => {
+      const nextMuted = !window.SmileCaptureGallery?.isMuted();
+      window.SmileCaptureGallery?.setMuted(nextMuted);
+      announceToScreenReader(nextMuted ? 'Shutter sound muted.' : 'Shutter sound enabled.', true);
+    });
+  }
+
+  if (retakeBtn) {
+    retakeBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.retakePhoto();
+    });
+  }
+
+  if (backToCameraBtn) {
+    backToCameraBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.retakePhoto();
+    });
+  }
+
+  if (deleteSelectedBtn) {
+    deleteSelectedBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.requestDeleteSelected();
+    });
+  }
+
+  if (downloadBtn) {
+    downloadBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.downloadSelected();
+    });
+  }
+
+  if (undoBtn) {
+    undoBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.undoDelete();
+    });
+  }
+
+  if (autoSmileCameraInput) {
+    autoSmileCameraInput.addEventListener('change', (event) => {
+      const enabled = Boolean(event.target.checked);
+      syncAutoSmileControls(enabled);
+      window.SmileCaptureGallery?.setAutoSmileEnabled(enabled);
+      announceToScreenReader(
+        enabled
+          ? 'Auto-Smile capture enabled.'
+          : 'Auto-Smile capture paused. Use Take Photo to capture manually.',
+        true
+      );
+    });
+  }
+
+  function initializeEngine() {
+    if (!window.SmileCaptureCascades) return;
+    if (retryEngineBtn) retryEngineBtn.hidden = true;
+    window.SmileCaptureCascades.initialize(handleCascadeStatus).catch(() => {
+      // Failure status and Retry button are already handled via handleCascadeStatus
+    });
+  }
+
+  if (retryEngineBtn) {
+    retryEngineBtn.addEventListener('click', initializeEngine);
+  }
+
   if (navigator.mediaDevices?.addEventListener) {
     navigator.mediaDevices.addEventListener('devicechange', async () => {
       await refreshVideoDevices();
@@ -893,11 +1240,7 @@
   window.addEventListener('pagehide', releaseActiveStream);
   window.addEventListener('beforeunload', releaseActiveStream);
 
-  // Initialize Stage 2 UI and begin Stage 3 OpenCV + Haar Cascade loading
   setCameraUIState(CAMERA_STATES.OFF);
-  if (window.SmileCaptureCascades) {
-    window.SmileCaptureCascades.initialize(handleCascadeStatus).catch(() => {
-      // Failure status is already reported cleanly via handleCascadeStatus
-    });
-  }
+  registerServiceWorker();
+  initializeEngine();
 })();
