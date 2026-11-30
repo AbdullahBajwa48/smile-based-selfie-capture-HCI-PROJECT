@@ -247,10 +247,10 @@
     ctx.restore();
   }
 
-  function renderDetections(faceRect, mouthRoi, smileRect, isCentered, procW, procH, videoW, videoH) {
+  function renderDetections(faceRect, smileRect, isCentered, procW, procH, videoW, videoH) {
     if (!overlayCanvasEl || !overlayCtx || !previewEl) return;
 
-    if (!faceRect && !mouthRoi && !smileRect) {
+    if (!faceRect && !smileRect) {
       clearOverlay();
       return;
     }
@@ -297,27 +297,6 @@
       }
 
       drawLabeledBox(overlayCtx, faceBox, faceColor, faceFill, faceLabel);
-    }
-
-    if (mouthRoi) {
-      const roiBox = mapRectToOverlay(
-        mouthRoi,
-        procW,
-        procH,
-        videoW,
-        videoH,
-        viewW,
-        viewH,
-        isMirroredPreview
-      );
-      drawLabeledBox(
-        overlayCtx,
-        roiBox,
-        '#A78BFA',
-        'rgba(167, 139, 250, 0.05)',
-        'Mouth ROI',
-        true
-      );
     }
 
     if (smileRect) {
@@ -714,7 +693,7 @@
       spec,
       elapsedDtMs
     );
-    renderDetections(bestFace, mouthRoi, bestSmile, isFaceWellPositioned, procW, procH, videoW, videoH);
+    renderDetections(bestFace, bestSmile, isFaceWellPositioned, procW, procH, videoW, videoH);
     emitStateUpdate(nextState, {
       lightingStatus,
       meanBrightness,

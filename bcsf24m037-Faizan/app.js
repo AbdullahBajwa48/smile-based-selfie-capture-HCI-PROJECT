@@ -111,19 +111,6 @@ window.SPEC_SHEET = {
   const previewStatusPillEl = document.getElementById('preview-status-pill');
   const previewStatusMessageEl = document.getElementById('preview-status-message');
 
-  const debugFaceEl = document.getElementById('debug-face');
-  const debugFaceBoxEl = document.getElementById('debug-face-box');
-  const debugFaceWidthEl = document.getElementById('debug-face-width');
-  const debugFacePosEl = document.getElementById('debug-face-pos');
-  const debugRoiEl = document.getElementById('debug-roi');
-  const debugCanonRoiEl = document.getElementById('debug-canon-roi');
-  const debugRawSmilesEl = document.getElementById('debug-raw-smiles');
-  const debugAcceptedSmilesEl = document.getElementById('debug-accepted-smiles');
-  const debugSmileBoxEl = document.getElementById('debug-smile-box');
-  const debugFramesEl = document.getElementById('debug-frames');
-  const debugStateEl = document.getElementById('debug-state');
-  const debugTriggerEl = document.getElementById('debug-trigger');
-
   /* ------------------------------------------------------------------------
      2. CAMERA & DETECTION STATE CONFIGURATION
      ------------------------------------------------------------------------ */
@@ -553,15 +540,6 @@ window.SPEC_SHEET = {
 
     if (!isRunning) {
       updateSmileProgressUI(0, window.SPEC_SHEET.consecutiveSmileFrames, Boolean(activeStream));
-      updateDebugPanel({
-        state: 'IDLE',
-        faceDetected: false,
-        mouthRoi: null,
-        rawSmileCount: 0,
-        validSmileCount: 0,
-        smileFrameCount: 0,
-        requiredFrames: window.SPEC_SHEET.consecutiveSmileFrames,
-      });
     }
 
     updateMirrorAndLensUI(isRunning);
@@ -634,66 +612,6 @@ window.SPEC_SHEET = {
     return 'Good light';
   }
 
-  function formatBox(rect) {
-    return rect ? `x=${rect.x}, y=${rect.y}, ${rect.width}×${rect.height}` : '—';
-  }
-
-  function updateDebugPanel(info) {
-    if (debugFaceEl) {
-      debugFaceEl.textContent = info.faceDetected ? 'Yes' : 'No';
-    }
-    if (debugFaceBoxEl) {
-      debugFaceBoxEl.textContent = formatBox(info.faceRect);
-    }
-    if (debugFaceWidthEl) {
-      debugFaceWidthEl.textContent = info.faceRect
-        ? `${info.faceRect.width} px (480w) · ~${info.approxFaceWidthVideoPx || info.faceRect.width} px (cam)`
-        : '—';
-    }
-    if (debugFacePosEl) {
-      debugFacePosEl.textContent =
-        info.facePositionStatus ||
-        (info.faceDetected ? (info.isFaceWellPositioned ? 'Centered' : 'Off-center') : 'None');
-    }
-    if (debugRoiEl) {
-      debugRoiEl.textContent = formatBox(info.mouthRoi);
-    }
-    if (debugCanonRoiEl) {
-      const c = info.canonRoi;
-      debugCanonRoiEl.textContent = c ? `${c.width}×${c.height} px` : '—';
-    }
-    if (debugRawSmilesEl) {
-      debugRawSmilesEl.textContent = String(info.rawSmileCount ?? 0);
-    }
-    if (debugAcceptedSmilesEl) {
-      debugAcceptedSmilesEl.textContent = String(info.validSmileCount ?? 0);
-    }
-    if (debugSmileBoxEl) {
-      debugSmileBoxEl.textContent = formatBox(info.smileRect);
-    }
-    if (debugFramesEl) {
-      if (info.cooldownRemainingMs > 0) {
-        debugFramesEl.textContent = `Cooldown ${Math.ceil(info.cooldownRemainingMs / 1000)}s`;
-      } else if (info.requiredHoldMs > 0) {
-        const held = (info.smileHoldElapsedMs || 0) / 1000;
-        const reqHold = info.requiredHoldMs / 1000;
-        const pct = Math.min(100, Math.round((held / reqHold) * 100));
-        debugFramesEl.textContent = `${held.toFixed(1)}s / ${reqHold.toFixed(1)}s (${pct}%)`;
-      } else {
-        const count = info.smileFrameCount ?? 0;
-        const req = info.requiredFrames ?? window.SPEC_SHEET.consecutiveSmileFrames;
-        debugFramesEl.textContent = `${count} / ${req} frames`;
-      }
-    }
-    if (debugStateEl) {
-      debugStateEl.textContent = info.state || 'IDLE';
-    }
-    if (debugTriggerEl) {
-      const reason = window.SmileCaptureGallery?.getState?.().lastTriggerReason;
-      debugTriggerEl.textContent = reason || 'Idle — waiting for camera';
-    }
-  }
-
   function handleDetectionStateChange(info) {
     const {
       state,
@@ -726,7 +644,6 @@ window.SPEC_SHEET = {
     }
 
     window.SmileCaptureGallery?.handleDetectionUpdate(info);
-    updateDebugPanel(info);
 
     if (Date.now() < captureBannerUntil && state !== STATES.IDLE) {
       return;
@@ -864,12 +781,7 @@ window.SPEC_SHEET = {
           det.requiredHoldMs,
           det.cooldownRemainingMs
         );
-        updateDebugPanel(det);
       }
-    }
-    if (debugTriggerEl) {
-      const reason = window.SmileCaptureGallery?.getState?.().lastTriggerReason;
-      if (reason) debugTriggerEl.textContent = reason;
     }
   }
 
@@ -916,10 +828,6 @@ window.SPEC_SHEET = {
   }
 
   function handleCaptureFeedback({ type, message }) {
-    if (debugTriggerEl) {
-      const reason = window.SmileCaptureGallery?.getState?.().lastTriggerReason;
-      if (reason) debugTriggerEl.textContent = reason;
-    }
     switch (type) {
       case 'captured':
         showStatusNotice('state-pill--captured', 'Captured!', 'captured', message, 2000);
