@@ -56,6 +56,12 @@
   let allocatedWidth = 0;
   let allocatedHeight = 0;
 
+  // Reusable rotated grayscale Mats for orientation-tolerant face detection
+  let rotGrayMat = null;
+  let rotEqMat = null;
+  let allocatedRotW = 0;
+  let allocatedRotH = 0;
+
   let canonSrcMat = null;
   let canonGrayMat = null;
   let canonEqMat = null;
@@ -70,6 +76,9 @@
   let smileHoldElapsedMs = 0;
   let consecutiveFaceMisses = 0;
   let consecutiveSmileMisses = 0;
+  let noSmileWithFaceTicks = 0;
+  let altProbeIndex = 0;
+  let activeRotationDeg = 0;
   let lastTickTimeMs = 0;
   let cooldownUntilMs = 0;
   let isSmileLocked = false;
@@ -99,6 +108,19 @@
     allocatedCanonH = 0;
   }
 
+  function releaseRotMats() {
+    if (rotGrayMat) {
+      rotGrayMat.delete();
+      rotGrayMat = null;
+    }
+    if (rotEqMat) {
+      rotEqMat.delete();
+      rotEqMat = null;
+    }
+    allocatedRotW = 0;
+    allocatedRotH = 0;
+  }
+
   function releaseReusableMats() {
     if (srcMat) {
       srcMat.delete();
@@ -114,6 +136,7 @@
     }
     allocatedWidth = 0;
     allocatedHeight = 0;
+    releaseRotMats();
     releaseCanonMats();
   }
 
@@ -127,6 +150,17 @@
     eqMat = new cv.Mat(height, width, cv.CV_8UC1);
     allocatedWidth = width;
     allocatedHeight = height;
+  }
+
+  function ensureRotMats(cv, width, height) {
+    if (allocatedRotW === width && allocatedRotH === height && rotGrayMat && rotEqMat) {
+      return;
+    }
+    releaseRotMats();
+    rotGrayMat = new cv.Mat(height, width, cv.CV_8UC1);
+    rotEqMat = new cv.Mat(height, width, cv.CV_8UC1);
+    allocatedRotW = width;
+    allocatedRotH = height;
   }
 
   function ensureCanonMats(cv, width, height) {
@@ -480,8 +514,159 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. REAL-TIME FRAME PROCESSING PIPELINE
+     5. ORIENTATION-AWARE FRAME PROCESSING PIPELINE
      ------------------------------------------------------------------------ */
+
+  const CANDIDATE_ROTATIONS = [0, 90, 270, 180];
+
+  function getRotatedDimensions(procW, procH, angleDeg) {
+    if (angleDeg === 90 || angleDeg === 270) {
+      return { width: procH, height: procW };
+    }
+    return { width: procW, height: procH };
+  }
+
+  function unrotateRect(rect, angleDeg, procW, procH) {
+    if (!rect || angleDeg === 0) return rect;
+    if (angleDeg === 90) {
+      return {
+        x: rect.y,
+        y: procH - (rect.x + rect.width),
+        width: rect.height,
+        height: rect.width,
+      };
+    }
+    if (angleDeg === 270) {
+      return {
+        x: procW - (rect.y + rect.height),
+        y: rect.x,
+        width: rect.height,
+        height: rect.width,
+      };
+    }
+    if (angleDeg === 180) {
+      return {
+        x: procW - (rect.x + rect.width),
+        y: procH - (rect.y + rect.height),
+        width: rect.width,
+        height: rect.height,
+      };
+    }
+    return rect;
+  }
+
+  function rotateGray8UC1(cv, src, dst, angleDeg) {
+    if (angleDeg === 0) return src;
+    if (typeof cv.rotate === 'function') {
+      const code =
+        angleDeg === 90
+          ? cv.ROTATE_90_CLOCKWISE
+          : angleDeg === 270
+            ? cv.ROTATE_90_COUNTERCLOCKWISE
+            : cv.ROTATE_180;
+      if (typeof code === 'number') {
+        cv.rotate(src, dst, code);
+        return dst;
+      }
+    }
+
+    const w = src.cols;
+    const h = src.rows;
+    const srcData = src.data;
+    const dstData = dst.data;
+
+    if (angleDeg === 90) {
+      for (let y = 0; y < h; y += 1) {
+        const rowOff = y * w;
+        const dstCol = h - 1 - y;
+        for (let x = 0; x < w; x += 1) {
+          dstData[x * h + dstCol] = srcData[rowOff + x];
+        }
+      }
+    } else if (angleDeg === 270) {
+      for (let y = 0; y < h; y += 1) {
+        const rowOff = y * w;
+        for (let x = 0; x < w; x += 1) {
+          dstData[(w - 1 - x) * h + y] = srcData[rowOff + x];
+        }
+      }
+    } else if (angleDeg === 180) {
+      const total = w * h;
+      for (let i = 0; i < total; i += 1) {
+        dstData[total - 1 - i] = srcData[i];
+      }
+    }
+    return dst;
+  }
+
+  function pickLargestFace(facesVec) {
+    let maxArea = 0;
+    let best = null;
+    for (let i = 0; i < facesVec.size(); i += 1) {
+      const c = facesVec.get(i);
+      const area = c.width * c.height;
+      if (area > maxArea) {
+        maxArea = area;
+        best = { x: c.x, y: c.y, width: c.width, height: c.height };
+      }
+    }
+    return { face: best, area: maxArea };
+  }
+
+  function detectLargestFaceAtAngle(
+    cv,
+    faceClassifier,
+    spec,
+    angleDeg,
+    procW,
+    procH,
+    faceMinSize,
+    faceMaxSize,
+    facesVec
+  ) {
+    const { width: rotW, height: rotH } = getRotatedDimensions(procW, procH, angleDeg);
+    let targetEq = eqMat;
+    let targetGray = grayMat;
+
+    if (angleDeg !== 0) {
+      ensureRotMats(cv, rotW, rotH);
+      targetEq = rotateGray8UC1(cv, eqMat, rotEqMat, angleDeg);
+    }
+
+    faceClassifier.detectMultiScale(
+      targetEq,
+      facesVec,
+      spec.face.scaleFactor,
+      spec.face.minNeighbors,
+      0,
+      faceMinSize,
+      faceMaxSize
+    );
+
+    if (facesVec.size() === 0 && spec.histogramEqualization) {
+      if (angleDeg !== 0) {
+        targetGray = rotateGray8UC1(cv, grayMat, rotGrayMat, angleDeg);
+      }
+      faceClassifier.detectMultiScale(
+        targetGray,
+        facesVec,
+        spec.face.scaleFactor,
+        spec.face.minNeighbors,
+        0,
+        faceMinSize,
+        faceMaxSize
+      );
+    }
+
+    const picked = pickLargestFace(facesVec);
+    return {
+      angleDeg,
+      rotW,
+      rotH,
+      faceRot: picked.face,
+      area: picked.area,
+    };
+  }
 
   function processFrame() {
     if (typeof document !== 'undefined' && document.hidden) return;
@@ -529,6 +714,10 @@
     let facesVec = null;
     let smilesVec = null;
 
+    let usedAngle = activeRotationDeg;
+    let bestFaceRot = null;
+    let rotW = procW;
+    let rotH = procH;
     let bestFace = null;
     let mouthRoi = null;
     let canonRoi = null;
@@ -543,86 +732,132 @@
       const faceMinSize = new cv.Size(spec.face.minSize, spec.face.minSize);
       const faceMaxSize = new cv.Size(0, 0);
 
-      // 4. Face detection on equalized 480px grayscale frame; fall back to raw
-      //    grayMat when bright walls/backlighting wash out equalized face contrast.
-      faceClassifier.detectMultiScale(
-        eqMat,
-        facesVec,
-        spec.face.scaleFactor,
-        spec.face.minNeighbors,
-        0,
+      // 4. Face detection on equalized grayscale frame (with raw gray fallback
+      //    and ±90°/180° orientation fallback when portrait lock keeps stream sideways).
+      let detection = detectLargestFaceAtAngle(
+        cv,
+        faceClassifier,
+        spec,
+        activeRotationDeg,
+        procW,
+        procH,
         faceMinSize,
-        faceMaxSize
+        faceMaxSize,
+        facesVec
       );
-      if (facesVec.size() === 0 && spec.histogramEqualization) {
-        faceClassifier.detectMultiScale(
-          grayMat,
-          facesVec,
-          spec.face.scaleFactor,
-          spec.face.minNeighbors,
-          0,
-          faceMinSize,
-          faceMaxSize
-        );
-      }
 
-      let maxArea = 0;
-      for (let i = 0; i < facesVec.size(); i += 1) {
-        const candidate = facesVec.get(i);
-        const area = candidate.width * candidate.height;
-        if (area > maxArea) {
-          maxArea = area;
-          bestFace = {
-            x: candidate.x,
-            y: candidate.y,
-            width: candidate.width,
-            height: candidate.height,
-          };
+      if (!detection.faceRot) {
+        const remaining = CANDIDATE_ROTATIONS.filter((deg) => deg !== activeRotationDeg);
+        for (let r = 0; r < remaining.length; r += 1) {
+          const probe = detectLargestFaceAtAngle(
+            cv,
+            faceClassifier,
+            spec,
+            remaining[r],
+            procW,
+            procH,
+            faceMinSize,
+            faceMaxSize,
+            facesVec
+          );
+          if (probe.faceRot) {
+            detection = probe;
+            activeRotationDeg = probe.angleDeg;
+            break;
+          }
+        }
+      } else if (noSmileWithFaceTicks >= 5 && noSmileWithFaceTicks % 5 === 0) {
+        // Recover if the current angle locked onto a small false-positive forehead box
+        // while the user's real larger face is oriented sideways or rotated.
+        const remaining = CANDIDATE_ROTATIONS.filter((deg) => deg !== activeRotationDeg);
+        const probeDeg = remaining[altProbeIndex % remaining.length];
+        altProbeIndex += 1;
+        const probe = detectLargestFaceAtAngle(
+          cv,
+          faceClassifier,
+          spec,
+          probeDeg,
+          procW,
+          procH,
+          faceMinSize,
+          faceMaxSize,
+          facesVec
+        );
+        if (probe.faceRot && probe.area >= detection.area * 1.4) {
+          detection = probe;
+          activeRotationDeg = probe.angleDeg;
         }
       }
+
+      usedAngle = detection.angleDeg;
+      rotW = detection.rotW;
+      rotH = detection.rotH;
+      bestFaceRot = detection.faceRot;
+      bestFace = bestFaceRot ? unrotateRect(bestFaceRot, usedAngle, procW, procH) : null;
 
       facePositionStatus = evaluateFacePosition(bestFace, procW, procH, spec);
       isFaceWellPositioned = facePositionStatus === 'Centered';
 
-      // 5. Canonical-size mouth ROI cropped from full-resolution raw <video>
-      //    Run whenever a face >= minSize is found (even off-center) so debug
-      //    readouts stay live while positioning; counter remains gated below.
-      if (bestFace && bestFace.width >= spec.face.minSize && roiCtx) {
-        const roiX = Math.max(0, bestFace.x);
-        const halfH = Math.floor(bestFace.height * 0.5);
-        const roiY = Math.max(0, bestFace.y + halfH);
-        const roiW = Math.min(bestFace.width, procW - roiX);
-        const roiH = Math.min(bestFace.height - halfH, procH - roiY);
+      // 5. Canonical-size mouth ROI cropped upright from full-resolution raw <video>
+      if (bestFaceRot && bestFaceRot.width >= spec.face.minSize && roiCtx) {
+        const roiXRot = Math.max(0, bestFaceRot.x);
+        const halfH = Math.floor(bestFaceRot.height * 0.5);
+        const roiYRot = Math.max(0, bestFaceRot.y + halfH);
+        const roiWRot = Math.min(bestFaceRot.width, rotW - roiXRot);
+        const roiHRot = Math.min(bestFaceRot.height - halfH, rotH - roiYRot);
 
         const smileMinW = spec.smile.minSize;
         const smileMinH = spec.smile.minHeight ?? spec.smile.minSize;
 
-        if (roiW > 0 && roiH > 0) {
+        if (roiWRot > 0 && roiHRot > 0) {
           const k = videoW / procW;
+          const mouthRoiRot = { x: roiXRot, y: roiYRot, width: roiWRot, height: roiHRot };
+          const mouthRoi0 = unrotateRect(mouthRoiRot, usedAngle, procW, procH);
           const canonW = spec.smileRoiCanonicalWidth || 240;
-          const canonH = Math.max(1, Math.round(canonW * (roiH / roiW)));
+          const canonH = Math.max(1, Math.round(canonW * (roiHRot / roiWRot)));
 
           if (canonW >= smileMinW && canonH >= smileMinH) {
-            mouthRoi = { x: roiX, y: roiY, width: roiW, height: roiH };
+            mouthRoi = mouthRoi0;
             canonRoi = { width: canonW, height: canonH };
 
             if (roiCanvas.width !== canonW || roiCanvas.height !== canonH) {
               roiCanvas.width = canonW;
               roiCanvas.height = canonH;
             }
+            roiCtx.save();
+            roiCtx.setTransform(1, 0, 0, 1, 0, 0);
             roiCtx.imageSmoothingEnabled = true;
             roiCtx.imageSmoothingQuality = 'high';
-            roiCtx.drawImage(
-              videoEl,
-              roiX * k,
-              roiY * k,
-              roiW * k,
-              roiH * k,
-              0,
-              0,
-              canonW,
-              canonH
-            );
+            if (usedAngle === 0) {
+              roiCtx.drawImage(
+                videoEl,
+                mouthRoi0.x * k,
+                mouthRoi0.y * k,
+                mouthRoi0.width * k,
+                mouthRoi0.height * k,
+                0,
+                0,
+                canonW,
+                canonH
+              );
+            } else {
+              roiCtx.translate(canonW * 0.5, canonH * 0.5);
+              roiCtx.rotate((usedAngle * Math.PI) / 180);
+              const drawW = usedAngle === 90 || usedAngle === 270 ? canonH : canonW;
+              const drawH = usedAngle === 90 || usedAngle === 270 ? canonW : canonH;
+              roiCtx.drawImage(
+                videoEl,
+                mouthRoi0.x * k,
+                mouthRoi0.y * k,
+                mouthRoi0.width * k,
+                mouthRoi0.height * k,
+                -drawW * 0.5,
+                -drawH * 0.5,
+                drawW,
+                drawH
+              );
+            }
+            roiCtx.restore();
 
             const roiImageData = roiCtx.getImageData(0, 0, canonW, canonH);
             ensureCanonMats(cv, canonW, canonH);
@@ -651,8 +886,8 @@
             );
 
             rawSmileCount = smilesVec.size();
-            const scaleBackX = roiW / canonW;
-            const scaleBackY = roiH / canonH;
+            const scaleBackX = roiWRot / canonW;
+            const scaleBackY = roiHRot / canonH;
             let maxSmileArea = 0;
 
             for (let j = 0; j < rawSmileCount; j += 1) {
@@ -664,16 +899,23 @@
               const smileArea = smileCandidate.width * smileCandidate.height;
               if (smileArea > maxSmileArea) {
                 maxSmileArea = smileArea;
-                bestSmile = {
-                  x: roiX + smileCandidate.x * scaleBackX,
-                  y: roiY + smileCandidate.y * scaleBackY,
+                const smileRot = {
+                  x: roiXRot + smileCandidate.x * scaleBackX,
+                  y: roiYRot + smileCandidate.y * scaleBackY,
                   width: smileCandidate.width * scaleBackX,
                   height: smileCandidate.height * scaleBackY,
                 };
+                bestSmile = unrotateRect(smileRot, usedAngle, procW, procH);
               }
             }
           }
         }
+      }
+
+      if (bestFaceRot && !bestSmile) {
+        noSmileWithFaceTicks += 1;
+      } else {
+        noSmileWithFaceTicks = 0;
       }
     } finally {
       // Strictly delete temporary RectVector objects every frame (Mats are reused & freed on stop)
@@ -753,6 +995,9 @@
     smileHoldElapsedMs = 0;
     consecutiveFaceMisses = 0;
     consecutiveSmileMisses = 0;
+    noSmileWithFaceTicks = 0;
+    altProbeIndex = 0;
+    activeRotationDeg = 0;
     lastTickTimeMs = 0;
     isSmileLocked = false;
     emitStateUpdate(DETECTION_STATES.CAMERA_READY);
@@ -772,6 +1017,9 @@
     smileHoldElapsedMs = 0;
     consecutiveFaceMisses = 0;
     consecutiveSmileMisses = 0;
+    noSmileWithFaceTicks = 0;
+    altProbeIndex = 0;
+    activeRotationDeg = 0;
     lastTickTimeMs = 0;
     cooldownUntilMs = 0;
     isSmileLocked = false;
@@ -819,6 +1067,9 @@
       updateTemporalStability: (hasCenteredFace, hasSmile, elapsedDtMs) =>
         updateTemporalStability(hasCenteredFace, hasSmile, getSpec(), elapsedDtMs),
       mapRectToOverlay,
+      getRotatedDimensions,
+      unrotateRect,
+      rotateGray8UC1,
       isFaceWithinCenter: (faceRect, procW, procH) =>
         isFaceWithinCenter(faceRect, procW, procH, getSpec()),
       isValidSmileCandidate: (candidate, roiW, roiH, faceRect) =>
@@ -829,6 +1080,9 @@
         smileHoldElapsedMs = 0;
         consecutiveFaceMisses = 0;
         consecutiveSmileMisses = 0;
+        noSmileWithFaceTicks = 0;
+        altProbeIndex = 0;
+        activeRotationDeg = 0;
         isSmileLocked = false;
       },
     },
