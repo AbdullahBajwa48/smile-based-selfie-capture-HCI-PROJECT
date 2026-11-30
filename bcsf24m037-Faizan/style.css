@@ -499,8 +499,58 @@ button {
   border: 1px solid rgba(16, 185, 138, 0.45);
 }
 
-.saved-photo-banner[hidden] {
+.saved-photo-banner[hidden],
+.photo-nav-controls[hidden] {
   display: none;
+}
+
+/* Previous / Next Photo Navigation Icons inside Preview */
+.photo-nav-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.photo-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid rgba(245, 248, 247, 0.35);
+  background-color: rgba(11, 16, 19, 0.78);
+  color: var(--color-white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.photo-nav-btn--prev {
+  left: var(--space-3);
+}
+
+.photo-nav-btn--next {
+  right: var(--space-3);
+}
+
+.photo-nav-btn:hover:not(:disabled) {
+  background-color: var(--color-green-soft);
+  border-color: var(--color-green);
+}
+
+.photo-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.photo-nav-icon {
+  width: 22px;
+  height: 22px;
 }
 
 .saved-photo-label {

@@ -12,25 +12,27 @@ window.SPEC_SHEET = {
   face: {
     scaleFactor: 1.10,
     minNeighbors: 4,
-    minSize: 80,
+    minSize: 70,
   },
 
-  faceCenterToleranceX: 0.25,
-  faceCenterToleranceY: 0.25,
-  minCenteredFaceSize: 80,
+  faceCenterToleranceX: 0.35,
+  faceCenterToleranceY: 0.35,
+  minCenteredFaceSize: 70,
 
   smile: {
-    scaleFactor: 1.30,
-    minNeighbors: 22,
+    scaleFactor: 1.35,
+    minNeighbors: 24,
     minSize: 32,
     minHeight: 16,
   },
 
-  smileHoldMs: 1500,
+  smileRoiCanonicalWidth: 240,
+  smileRoiLocalEqualize: true,
+  smileHoldMs: 0,
   smileHoldDecayMs: 80,
-  consecutiveSmileFrames: 25,
+  consecutiveSmileFrames: 8,
   frameDecay: 1,
-  captureCooldown: 6000,
+  captureCooldown: 3000,
   detectionIntervalMs: 120,
   SAVE_MIRRORED: false,
 };
@@ -62,6 +64,10 @@ window.SPEC_SHEET = {
   const smileProgressRingEl = document.getElementById('smile-progress-ring');
   const faceGuideCircleEl = document.getElementById('face-guide-circle');
   const savedPhotoBannerEl = document.getElementById('saved-photo-banner');
+  const savedPhotoLabelEl = document.getElementById('saved-photo-label');
+  const photoNavControlsEl = document.getElementById('photo-nav-controls');
+  const prevPhotoBtn = document.getElementById('prev-photo-btn');
+  const nextPhotoBtn = document.getElementById('next-photo-btn');
   const backToCameraBtn = document.getElementById('back-to-camera-btn');
 
   const startBtn = document.getElementById('start-camera-btn');
@@ -107,8 +113,10 @@ window.SPEC_SHEET = {
 
   const debugFaceEl = document.getElementById('debug-face');
   const debugFaceBoxEl = document.getElementById('debug-face-box');
+  const debugFaceWidthEl = document.getElementById('debug-face-width');
   const debugFacePosEl = document.getElementById('debug-face-pos');
   const debugRoiEl = document.getElementById('debug-roi');
+  const debugCanonRoiEl = document.getElementById('debug-canon-roi');
   const debugRawSmilesEl = document.getElementById('debug-raw-smiles');
   const debugAcceptedSmilesEl = document.getElementById('debug-accepted-smiles');
   const debugSmileBoxEl = document.getElementById('debug-smile-box');
@@ -459,7 +467,7 @@ window.SPEC_SHEET = {
 
       if (inCooldown && autoOn) {
         const secsLeft = Math.ceil(cooldownRemainingMs / 1000);
-        const totalCooldown = window.SPEC_SHEET.captureCooldown || 6000;
+        const totalCooldown = window.SPEC_SHEET.captureCooldown || 3000;
         barPct = Math.min(100, Math.round((cooldownRemainingMs / totalCooldown) * 100));
         nextLabel = 'Next capture cooldown';
         nextText = `Ready in ${secsLeft}s`;
@@ -580,9 +588,11 @@ window.SPEC_SHEET = {
     }
 
     if (cvStatusTextEl) {
-      const holdSecs = ((window.SPEC_SHEET.smileHoldMs || 1500) / 1000).toFixed(1);
+      const holdMs = window.SPEC_SHEET.smileHoldMs || 0;
       cvStatusTextEl.textContent = isReady
-        ? `Ready · 0.0s / ${holdSecs}s`
+        ? holdMs > 0
+          ? `Ready · 0.0s / ${(holdMs / 1000).toFixed(1)}s`
+          : `Ready · 0 / ${window.SPEC_SHEET.consecutiveSmileFrames} frames`
         : isFailed
           ? 'Setup failed'
           : `${status.message} ${status.progress || 0}%`;
@@ -635,6 +645,11 @@ window.SPEC_SHEET = {
     if (debugFaceBoxEl) {
       debugFaceBoxEl.textContent = formatBox(info.faceRect);
     }
+    if (debugFaceWidthEl) {
+      debugFaceWidthEl.textContent = info.faceRect
+        ? `${info.faceRect.width} px (480w) · ~${info.approxFaceWidthVideoPx || info.faceRect.width} px (cam)`
+        : '—';
+    }
     if (debugFacePosEl) {
       debugFacePosEl.textContent =
         info.facePositionStatus ||
@@ -642,6 +657,10 @@ window.SPEC_SHEET = {
     }
     if (debugRoiEl) {
       debugRoiEl.textContent = formatBox(info.mouthRoi);
+    }
+    if (debugCanonRoiEl) {
+      const c = info.canonRoi;
+      debugCanonRoiEl.textContent = c ? `${c.width}×${c.height} px` : '—';
     }
     if (debugRawSmilesEl) {
       debugRawSmilesEl.textContent = String(info.rawSmileCount ?? 0);
@@ -663,7 +682,7 @@ window.SPEC_SHEET = {
       } else {
         const count = info.smileFrameCount ?? 0;
         const req = info.requiredFrames ?? window.SPEC_SHEET.consecutiveSmileFrames;
-        debugFramesEl.textContent = `${count} / ${req}`;
+        debugFramesEl.textContent = `${count} / ${req} frames`;
       }
     }
     if (debugStateEl) {
@@ -714,9 +733,9 @@ window.SPEC_SHEET = {
     }
 
     const cooldownSec = cooldownRemainingMs > 0 ? Math.ceil(cooldownRemainingMs / 1000) : 0;
-    const holdTenth = Math.floor(smileHoldElapsedMs / 100);
+    const progressKey = requiredHoldMs > 0 ? Math.floor(smileHoldElapsedMs / 100) : smileFrameCount;
     const renderKey = `${state}|${lightingStatus}|${faceDetected}|${isFaceWellPositioned}|${cooldownSec}|${
-      state === STATES.SMILE_DETECTED ? holdTenth : ''
+      state === STATES.SMILE_DETECTED ? progressKey : ''
     }`;
     if (lastRenderedStateKey === renderKey) {
       return;
@@ -796,11 +815,14 @@ window.SPEC_SHEET = {
           ? `Hold your smile... (${progressLabel})`
           : `Smile detected (${progressLabel}) · Auto-Smile is off`;
         if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
-        if (smileHoldElapsedMs <= 200) {
-          const holdSecs = ((requiredHoldMs || 1500) / 1000).toFixed(1);
-          announceToScreenReader(
-            autoOn ? `Smile detected. Hold steady for ${holdSecs} seconds.` : 'Smile detected.'
-          );
+        const isFirstProgressTick =
+          requiredHoldMs > 0 ? smileHoldElapsedMs <= 200 : smileFrameCount === 1;
+        if (isFirstProgressTick) {
+          const srMsg =
+            requiredHoldMs > 0
+              ? `Smile detected. Hold steady for ${(requiredHoldMs / 1000).toFixed(1)} seconds.`
+              : 'Smile detected. Hold steady.';
+          announceToScreenReader(autoOn ? srMsg : 'Smile detected.');
         }
         break;
       }
@@ -920,6 +942,9 @@ window.SPEC_SHEET = {
       case 'retake':
         showStatusNotice('state-pill--face-detected', 'Center face', 'ready', message, 1600);
         break;
+      case 'navigated':
+        announceToScreenReader(message, true);
+        break;
       case 'empty-gallery':
       case 'no-selection':
       case 'error':
@@ -1024,7 +1049,12 @@ window.SPEC_SHEET = {
   function buildVideoConstraints({ deviceId = null, facingMode = 'user', exactFacing = false } = {}) {
     if (deviceId) {
       return {
-        video: { deviceId: { exact: deviceId } },
+        video: {
+          deviceId: { exact: deviceId },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 },
+        },
         audio: false,
       };
     }
@@ -1032,6 +1062,9 @@ window.SPEC_SHEET = {
     return {
       video: {
         facingMode: exactFacing ? { exact: facingMode } : { ideal: facingMode },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 },
       },
       audio: false,
     };
@@ -1222,6 +1255,10 @@ window.SPEC_SHEET = {
       deleteSelectedBtn,
       deleteSelectedLabel: deleteSelectedLabelEl,
       savedPhotoBanner: savedPhotoBannerEl,
+      savedPhotoLabel: savedPhotoLabelEl,
+      photoNavControls: photoNavControlsEl,
+      prevPhotoBtn,
+      nextPhotoBtn,
       undoBtn,
       retakeBtn,
       initialAutoSmile: initialAuto,
@@ -1274,6 +1311,33 @@ window.SPEC_SHEET = {
       window.SmileCaptureGallery?.retakePhoto();
     });
   }
+
+  if (prevPhotoBtn) {
+    prevPhotoBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.selectPreviousCapture();
+    });
+  }
+
+  if (nextPhotoBtn) {
+    nextPhotoBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.selectNextCapture();
+    });
+  }
+
+  document.addEventListener('keydown', (event) => {
+    const galleryState = window.SmileCaptureGallery?.getState?.();
+    if (!galleryState?.isViewingSelectedPhoto) return;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      window.SmileCaptureGallery?.selectPreviousCapture();
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      window.SmileCaptureGallery?.selectNextCapture();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      window.SmileCaptureGallery?.retakePhoto();
+    }
+  });
 
   if (deleteSelectedBtn) {
     deleteSelectedBtn.addEventListener('click', () => {

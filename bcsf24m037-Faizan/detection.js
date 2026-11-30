@@ -45,12 +45,22 @@
   const processCanvas = document.createElement('canvas');
   const processCtx = processCanvas.getContext('2d', { willReadFrequently: true });
 
+  // Persistent offscreen canvas for canonical full-res mouth ROI resampling
+  const roiCanvas = document.createElement('canvas');
+  const roiCtx = roiCanvas.getContext('2d', { willReadFrequently: true });
+
   // Reusable OpenCV Mats to minimize per-frame allocation churn
   let srcMat = null;
   let grayMat = null;
   let eqMat = null;
   let allocatedWidth = 0;
   let allocatedHeight = 0;
+
+  let canonSrcMat = null;
+  let canonGrayMat = null;
+  let canonEqMat = null;
+  let allocatedCanonW = 0;
+  let allocatedCanonH = 0;
 
   let isRunning = false;
   let loopTimerId = null;
@@ -72,6 +82,23 @@
      2. OPENCV MEMORY MANAGEMENT
      ------------------------------------------------------------------------ */
 
+  function releaseCanonMats() {
+    if (canonSrcMat) {
+      canonSrcMat.delete();
+      canonSrcMat = null;
+    }
+    if (canonGrayMat) {
+      canonGrayMat.delete();
+      canonGrayMat = null;
+    }
+    if (canonEqMat) {
+      canonEqMat.delete();
+      canonEqMat = null;
+    }
+    allocatedCanonW = 0;
+    allocatedCanonH = 0;
+  }
+
   function releaseReusableMats() {
     if (srcMat) {
       srcMat.delete();
@@ -87,6 +114,7 @@
     }
     allocatedWidth = 0;
     allocatedHeight = 0;
+    releaseCanonMats();
   }
 
   function ensureMats(cv, width, height) {
@@ -99,6 +127,24 @@
     eqMat = new cv.Mat(height, width, cv.CV_8UC1);
     allocatedWidth = width;
     allocatedHeight = height;
+  }
+
+  function ensureCanonMats(cv, width, height) {
+    if (
+      allocatedCanonW === width &&
+      allocatedCanonH === height &&
+      canonSrcMat &&
+      canonGrayMat &&
+      canonEqMat
+    ) {
+      return;
+    }
+    releaseCanonMats();
+    canonSrcMat = new cv.Mat(height, width, cv.CV_8UC4);
+    canonGrayMat = new cv.Mat(height, width, cv.CV_8UC1);
+    canonEqMat = new cv.Mat(height, width, cv.CV_8UC1);
+    allocatedCanonW = width;
+    allocatedCanonH = height;
   }
 
   /* ------------------------------------------------------------------------
@@ -366,9 +412,8 @@
     if (!hasCenteredFace) {
       consecutiveFaceMisses += 1;
       isSmileLocked = false;
-      // Allow up to 2 missed face frames (~250ms) during a 3s hold so a brief
-      // backlit face flicker doesn't wipe out 2+ seconds of smile progress.
-      if (!useHoldTimer || consecutiveFaceMisses >= 3) {
+      // Allow up to 2 missed face frames (~250ms) before resetting smile progress
+      if (consecutiveFaceMisses >= 3) {
         smileHoldElapsedMs = 0;
         smileFrameCount = 0;
         consecutiveSmileMisses = 0;
@@ -444,7 +489,9 @@
         isFaceWellPositioned: Boolean(extra.isFaceWellPositioned),
         facePositionStatus: extra.facePositionStatus || 'None',
         faceRect: extra.faceRect || null,
+        approxFaceWidthVideoPx: extra.approxFaceWidthVideoPx ?? 0,
         mouthRoi: extra.mouthRoi || null,
+        canonRoi: extra.canonRoi || null,
         smileRect: extra.smileRect || null,
         smileActiveInFrame: Boolean(extra.smileActiveInFrame),
         rawSmileCount: extra.rawSmileCount ?? 0,
@@ -502,13 +549,13 @@
 
     let facesVec = null;
     let smilesVec = null;
-    let mouthGrayRoi = null;
-    let mouthEqMat = null;
 
     let bestFace = null;
     let mouthRoi = null;
+    let canonRoi = null;
     let bestSmile = null;
     let isFaceWellPositioned = false;
+    let facePositionStatus = 'None';
     let rawSmileCount = 0;
     let validSmileCount = 0;
 
@@ -517,7 +564,8 @@
       const faceMinSize = new cv.Size(spec.face.minSize, spec.face.minSize);
       const faceMaxSize = new cv.Size(0, 0);
 
-      // 4. Face detection on equalized grayscale frame
+      // 4. Face detection on equalized 480px grayscale frame; fall back to raw
+      //    grayMat when bright walls/backlighting wash out equalized face contrast.
       faceClassifier.detectMultiScale(
         eqMat,
         facesVec,
@@ -527,6 +575,17 @@
         faceMinSize,
         faceMaxSize
       );
+      if (facesVec.size() === 0 && spec.histogramEqualization) {
+        faceClassifier.detectMultiScale(
+          grayMat,
+          facesVec,
+          spec.face.scaleFactor,
+          spec.face.minNeighbors,
+          0,
+          faceMinSize,
+          faceMaxSize
+        );
+      }
 
       let maxArea = 0;
       for (let i = 0; i < facesVec.size(); i += 1) {
@@ -543,12 +602,13 @@
         }
       }
 
-      const facePositionStatus = evaluateFacePosition(bestFace, procW, procH, spec);
+      facePositionStatus = evaluateFacePosition(bestFace, procW, procH, spec);
       isFaceWellPositioned = facePositionStatus === 'Centered';
 
-      // 5. Lower-half mouth ROI (0.00*w, 0.50*h, 1.00*w, 0.50*h) with local
-      //    equalizeHist so bright walls/windows behind the user do not wash out mouth contrast.
-      if (bestFace && isFaceWellPositioned) {
+      // 5. Canonical-size mouth ROI cropped from full-resolution raw <video>
+      //    Run whenever a face >= minSize is found (even off-center) so debug
+      //    readouts stay live while positioning; counter remains gated below.
+      if (bestFace && bestFace.width >= spec.face.minSize && roiCtx) {
         const roiX = Math.max(0, bestFace.x);
         const halfH = Math.floor(bestFace.height * 0.5);
         const roiY = Math.max(0, bestFace.y + halfH);
@@ -558,56 +618,86 @@
         const smileMinW = spec.smile.minSize;
         const smileMinH = spec.smile.minHeight ?? spec.smile.minSize;
 
-        if (roiW >= smileMinW && roiH >= smileMinH) {
-          mouthRoi = { x: roiX, y: roiY, width: roiW, height: roiH };
-          const roiRect = new cv.Rect(roiX, roiY, roiW, roiH);
-          mouthGrayRoi = grayMat.roi(roiRect);
-          mouthEqMat = new cv.Mat();
-          if (spec.histogramEqualization) {
-            cv.equalizeHist(mouthGrayRoi, mouthEqMat);
-          } else {
-            mouthGrayRoi.copyTo(mouthEqMat);
-          }
+        if (roiW > 0 && roiH > 0) {
+          const k = videoW / procW;
+          const canonW = spec.smileRoiCanonicalWidth || 240;
+          const canonH = Math.max(1, Math.round(canonW * (roiH / roiW)));
 
-          smilesVec = new cv.RectVector();
-          const smileMinSize = new cv.Size(smileMinW, smileMinH);
-          const smileMaxSize = new cv.Size(0, 0);
+          if (canonW >= smileMinW && canonH >= smileMinH) {
+            mouthRoi = { x: roiX, y: roiY, width: roiW, height: roiH };
+            canonRoi = { width: canonW, height: canonH };
 
-          smileClassifier.detectMultiScale(
-            mouthEqMat,
-            smilesVec,
-            spec.smile.scaleFactor,
-            spec.smile.minNeighbors,
-            0,
-            smileMinSize,
-            smileMaxSize
-          );
-
-          rawSmileCount = smilesVec.size();
-          let maxSmileArea = 0;
-          for (let j = 0; j < rawSmileCount; j += 1) {
-            const smileCandidate = smilesVec.get(j);
-            if (!isValidSmileCandidate(smileCandidate, roiW, roiH, bestFace, spec)) {
-              continue;
+            if (roiCanvas.width !== canonW || roiCanvas.height !== canonH) {
+              roiCanvas.width = canonW;
+              roiCanvas.height = canonH;
             }
-            validSmileCount += 1;
-            const smileArea = smileCandidate.width * smileCandidate.height;
-            if (smileArea > maxSmileArea) {
-              maxSmileArea = smileArea;
-              bestSmile = {
-                x: roiX + smileCandidate.x,
-                y: roiY + smileCandidate.y,
-                width: smileCandidate.width,
-                height: smileCandidate.height,
-              };
+            roiCtx.imageSmoothingEnabled = true;
+            roiCtx.imageSmoothingQuality = 'high';
+            roiCtx.drawImage(
+              videoEl,
+              roiX * k,
+              roiY * k,
+              roiW * k,
+              roiH * k,
+              0,
+              0,
+              canonW,
+              canonH
+            );
+
+            const roiImageData = roiCtx.getImageData(0, 0, canonW, canonH);
+            ensureCanonMats(cv, canonW, canonH);
+            canonSrcMat.data.set(roiImageData.data);
+            cv.cvtColor(canonSrcMat, canonGrayMat, cv.COLOR_RGBA2GRAY);
+            // Only equalize canonical ROI in dimmer lighting (< 110 brightness); in bright
+            // indoor light, raw grayscale prevents stretching neutral mustache/lip shadows.
+            if (spec.smileRoiLocalEqualize && meanBrightness < 110) {
+              cv.equalizeHist(canonGrayMat, canonEqMat);
+            } else {
+              canonGrayMat.copyTo(canonEqMat);
+            }
+
+            smilesVec = new cv.RectVector();
+            const smileMinSize = new cv.Size(smileMinW, smileMinH);
+            const smileMaxSize = new cv.Size(0, 0);
+
+            smileClassifier.detectMultiScale(
+              canonEqMat,
+              smilesVec,
+              spec.smile.scaleFactor,
+              spec.smile.minNeighbors,
+              0,
+              smileMinSize,
+              smileMaxSize
+            );
+
+            rawSmileCount = smilesVec.size();
+            const scaleBackX = roiW / canonW;
+            const scaleBackY = roiH / canonH;
+            let maxSmileArea = 0;
+
+            for (let j = 0; j < rawSmileCount; j += 1) {
+              const smileCandidate = smilesVec.get(j);
+              if (!isValidSmileCandidate(smileCandidate, canonW, canonH, { width: canonW }, spec)) {
+                continue;
+              }
+              validSmileCount += 1;
+              const smileArea = smileCandidate.width * smileCandidate.height;
+              if (smileArea > maxSmileArea) {
+                maxSmileArea = smileArea;
+                bestSmile = {
+                  x: roiX + smileCandidate.x * scaleBackX,
+                  y: roiY + smileCandidate.y * scaleBackY,
+                  width: smileCandidate.width * scaleBackX,
+                  height: smileCandidate.height * scaleBackY,
+                };
+              }
             }
           }
         }
       }
     } finally {
-      // Strictly delete temporary Mat ROI, Mat, and RectVector objects every frame
-      if (mouthEqMat && typeof mouthEqMat.delete === 'function') mouthEqMat.delete();
-      if (mouthGrayRoi && typeof mouthGrayRoi.delete === 'function') mouthGrayRoi.delete();
+      // Strictly delete temporary RectVector objects every frame (Mats are reused & freed on stop)
       if (smilesVec && typeof smilesVec.delete === 'function') smilesVec.delete();
       if (facesVec && typeof facesVec.delete === 'function') facesVec.delete();
     }
@@ -630,9 +720,11 @@
       meanBrightness,
       faceDetected: Boolean(bestFace),
       isFaceWellPositioned,
-      facePositionStatus: evaluateFacePosition(bestFace, procW, procH, spec),
+      facePositionStatus,
       faceRect: bestFace,
+      approxFaceWidthVideoPx: bestFace ? Math.round(bestFace.width * (videoW / procW)) : 0,
       mouthRoi,
+      canonRoi,
       smileRect: bestSmile,
       smileActiveInFrame: Boolean(bestSmile),
       rawSmileCount,

@@ -25,6 +25,10 @@
   let deleteSelectedBtn = null;
   let deleteSelectedLabelEl = null;
   let savedPhotoBannerEl = null;
+  let savedPhotoLabelEl = null;
+  let photoNavControlsEl = null;
+  let prevPhotoBtn = null;
+  let nextPhotoBtn = null;
   let undoBtn = null;
   let retakeBtn = null;
   let viewGalleryBtn = null;
@@ -216,18 +220,35 @@
     if (!previewEl || !capturedPreviewImgEl) return;
 
     const selected = getSelectedCapture();
-    if (isViewingSelectedPhoto && selected) {
+    const selectedIndex = selected ? captures.findIndex((item) => item.id === selected.id) : -1;
+
+    if (isViewingSelectedPhoto && selected && selectedIndex >= 0) {
       capturedPreviewImgEl.src = selected.objectUrl;
-      capturedPreviewImgEl.alt = `Captured selfie from ${selected.timeLabel}`;
+      capturedPreviewImgEl.alt = `Captured selfie ${selectedIndex + 1} of ${captures.length} from ${selected.timeLabel}`;
       capturedPreviewImgEl.hidden = false;
       previewEl.classList.add('is-viewing-photo');
       if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = false;
+      if (savedPhotoLabelEl) {
+        savedPhotoLabelEl.textContent = `Photo ${selectedIndex + 1} of ${captures.length} · ${selected.timeLabel}`;
+      }
+      if (photoNavControlsEl) photoNavControlsEl.hidden = false;
+      if (prevPhotoBtn) {
+        const atStart = selectedIndex <= 0;
+        prevPhotoBtn.disabled = atStart;
+        prevPhotoBtn.title = atStart ? 'First captured photo' : 'Previous photo (Left Arrow)';
+      }
+      if (nextPhotoBtn) {
+        const atEnd = selectedIndex >= captures.length - 1;
+        nextPhotoBtn.disabled = atEnd;
+        nextPhotoBtn.title = atEnd ? 'Last captured photo' : 'Next photo (Right Arrow)';
+      }
     } else {
       isViewingSelectedPhoto = false;
       capturedPreviewImgEl.hidden = true;
       capturedPreviewImgEl.removeAttribute('src');
       previewEl.classList.remove('is-viewing-photo');
       if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = true;
+      if (photoNavControlsEl) photoNavControlsEl.hidden = true;
     }
   }
 
@@ -453,9 +474,9 @@
   function handleDetectionUpdate({
     state,
     smileFrameCount = 0,
-    requiredFrames = 25,
+    requiredFrames = 6,
     smileHoldElapsedMs = 0,
-    requiredHoldMs = 1500,
+    requiredHoldMs = 0,
     cooldownRemainingMs = 0,
     smileActiveInFrame,
   }) {
@@ -478,7 +499,11 @@
     if (state !== STATES.SMILE_LOCKED) {
       // Clear single-smile capture latch only when the smile actually ends so one
       // continuous smile cannot create repeated captures across cooldowns.
-      if (state === STATES.IDLE || state === STATES.CAMERA_READY || (!isSmilingNow && smileHoldElapsedMs === 0)) {
+      const counterCleared =
+        requiredHoldMs > 0
+          ? smileHoldElapsedMs === 0
+          : smileFrameCount <= Math.max(0, requiredFrames - 2);
+      if (state === STATES.IDLE || state === STATES.CAMERA_READY || (!isSmilingNow && counterCleared)) {
         hasCapturedCurrentSmile = false;
       }
       if (state === STATES.IDLE) {
@@ -552,6 +577,40 @@
     isViewingSelectedPhoto = Boolean(openLargePreview);
     clearPendingDeleteConfirm();
     renderGallery();
+
+    if (galleryStripEl) {
+      const cardEl = galleryStripEl.querySelector?.(`[data-capture-id="${id}"]`);
+      if (cardEl && typeof cardEl.scrollIntoView === 'function') {
+        const prefersReducedMotion =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        cardEl.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'nearest',
+          inline: 'nearest',
+        });
+      }
+    }
+  }
+
+  function selectPreviousCapture() {
+    if (captures.length === 0) return false;
+    const currentIndex = captures.findIndex((item) => item.id === selectedId);
+    if (currentIndex <= 0) return false;
+    const target = captures[currentIndex - 1];
+    selectCapture(target.id, true);
+    notifyFeedback('navigated', `Viewing photo ${currentIndex} of ${captures.length}.`);
+    return true;
+  }
+
+  function selectNextCapture() {
+    if (captures.length === 0) return false;
+    const currentIndex = captures.findIndex((item) => item.id === selectedId);
+    if (currentIndex < 0 || currentIndex >= captures.length - 1) return false;
+    const target = captures[currentIndex + 1];
+    selectCapture(target.id, true);
+    notifyFeedback('navigated', `Viewing photo ${currentIndex + 2} of ${captures.length}.`);
+    return true;
   }
 
   function retakePhoto() {
@@ -736,6 +795,10 @@
     deleteSelectedBtn = options.deleteSelectedBtn || null;
     deleteSelectedLabelEl = options.deleteSelectedLabel || null;
     savedPhotoBannerEl = options.savedPhotoBanner || null;
+    savedPhotoLabelEl = options.savedPhotoLabel || null;
+    photoNavControlsEl = options.photoNavControls || null;
+    prevPhotoBtn = options.prevPhotoBtn || null;
+    nextPhotoBtn = options.nextPhotoBtn || null;
     undoBtn = options.undoBtn || null;
     retakeBtn = options.retakeBtn || null;
     viewGalleryBtn = options.viewGalleryBtn || null;
@@ -769,6 +832,8 @@
     capturePhoto,
     handleDetectionUpdate,
     selectCapture,
+    selectPreviousCapture,
+    selectNextCapture,
     retakePhoto,
     viewGallery,
     requestDeleteCapture,

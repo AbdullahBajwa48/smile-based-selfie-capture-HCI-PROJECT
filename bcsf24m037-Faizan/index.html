@@ -87,9 +87,34 @@
               </div>
             </div>
 
-            <!-- Shown when viewing a captured photo so user can immediately return to live camera -->
+            <!-- Shown when viewing a captured photo so user can browse Previous/Next or return to live camera -->
+            <div id="photo-nav-controls" class="photo-nav-controls" hidden>
+              <button
+                type="button"
+                id="prev-photo-btn"
+                class="photo-nav-btn photo-nav-btn--prev"
+                aria-label="Previous captured photo"
+                title="Previous photo"
+              >
+                <svg class="photo-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M12.5 4.5L7 10L12.5 15.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <button
+                type="button"
+                id="next-photo-btn"
+                class="photo-nav-btn photo-nav-btn--next"
+                aria-label="Next captured photo"
+                title="Next photo"
+              >
+                <svg class="photo-nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M7.5 4.5L13 10L7.5 15.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </div>
+
             <div id="saved-photo-banner" class="saved-photo-banner" hidden>
-              <span class="saved-photo-label">Previewing saved photo</span>
+              <span id="saved-photo-label" class="saved-photo-label">Previewing saved photo</span>
               <button type="button" id="back-to-camera-btn" class="back-camera-btn">
                 Return to Live Camera
               </button>
@@ -239,12 +264,20 @@
               <dd id="debug-face-box">—</dd>
             </div>
             <div class="debug-row">
+              <dt>Approx face width</dt>
+              <dd id="debug-face-width">—</dd>
+            </div>
+            <div class="debug-row">
               <dt>Face positioning</dt>
               <dd id="debug-face-pos">None</dd>
             </div>
             <div class="debug-row">
-              <dt>Mouth ROI</dt>
+              <dt>Mouth ROI (480p)</dt>
               <dd id="debug-roi">—</dd>
+            </div>
+            <div class="debug-row">
+              <dt>Canonical ROI size</dt>
+              <dd id="debug-canon-roi">—</dd>
             </div>
             <div class="debug-row">
               <dt>Raw smile detections</dt>
@@ -259,8 +292,8 @@
               <dd id="debug-smile-box">—</dd>
             </div>
             <div class="debug-row">
-              <dt>Smile hold progress</dt>
-              <dd id="debug-frames">0.0s / 1.5s (0%)</dd>
+              <dt>Smile progress</dt>
+              <dd id="debug-frames">0 / 8 frames</dd>
             </div>
             <div class="debug-row">
               <dt>Detection state</dt>
