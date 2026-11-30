@@ -1439,6 +1439,19 @@ button {
   }
 }
 
+@media (max-height: 520px) and (orientation: landscape) {
+  .camera-preview {
+    height: clamp(210px, 68dvh, 340px);
+    aspect-ratio: auto;
+    min-height: 210px;
+  }
+
+  .face-guide-container {
+    height: min(74%, 200px);
+    width: auto;
+  }
+}
+
 /* --------------------------------------------------------------------------
    10. REDUCED MOTION PREFERENCES
    -------------------------------------------------------------------------- */

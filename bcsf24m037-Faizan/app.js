@@ -12,12 +12,12 @@ window.SPEC_SHEET = {
   face: {
     scaleFactor: 1.10,
     minNeighbors: 4,
-    minSize: 70,
+    minSize: 48,
   },
 
   faceCenterToleranceX: 0.35,
   faceCenterToleranceY: 0.35,
-  minCenteredFaceSize: 70,
+  minCenteredFaceSize: 48,
 
   smile: {
     scaleFactor: 1.35,
