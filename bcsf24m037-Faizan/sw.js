@@ -1,11 +1,11 @@
 /**
  * Smile Capture — Offline Service Worker
  *
- * Precaches the core application shell, scripts, and /models/ assets so the app
- * runs completely offline on localhost or HTTPS after the first load.
+ * Uses Network-First for HTML/CSS/JS so updates load immediately on refresh,
+ * and Cache-First for large static OpenCV.js / Haar Cascade model files.
  */
 
-const CACHE_NAME = 'smile-capture-v1';
+const CACHE_NAME = 'smile-capture-v2';
 
 const PRECACHE_ASSETS = [
   './',
@@ -51,20 +51,34 @@ self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
   if (requestUrl.origin !== self.location.origin) return;
 
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
+  // Keep large model binaries cache-first; always prefer fresh network for app shell/scripts
+  const isModelAsset = requestUrl.pathname.includes('/models/');
 
-      return fetch(event.request).then((networkResponse) => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
+  if (isModelAsset) {
+    event.respondWith(
+      caches.match(event.request).then((cachedResponse) => {
+        if (cachedResponse) return cachedResponse;
+        return fetch(event.request).then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
           return networkResponse;
+        });
+      })
+    );
+    return;
+  }
+
+  event.respondWith(
+    fetch(event.request)
+      .then((networkResponse) => {
+        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+          const clone = networkResponse.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
-        const clone = networkResponse.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         return networkResponse;
-      });
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });

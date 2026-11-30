@@ -10,24 +10,27 @@ window.SPEC_SHEET = {
   highLightThreshold: 220,
 
   face: {
-    scaleFactor: 1.15,
-    minNeighbors: 5,
-    minSize: 100,
+    scaleFactor: 1.10,
+    minNeighbors: 4,
+    minSize: 80,
   },
 
-  faceCenterToleranceX: 0.22,
-  faceCenterToleranceY: 0.22,
-  minCenteredFaceSize: 100,
+  faceCenterToleranceX: 0.25,
+  faceCenterToleranceY: 0.25,
+  minCenteredFaceSize: 80,
 
   smile: {
-    scaleFactor: 1.70,
+    scaleFactor: 1.30,
     minNeighbors: 22,
-    minSize: 25,
+    minSize: 32,
+    minHeight: 16,
   },
 
-  consecutiveSmileFrames: 6,
+  smileHoldMs: 1500,
+  smileHoldDecayMs: 80,
+  consecutiveSmileFrames: 25,
   frameDecay: 1,
-  captureCooldown: 3000,
+  captureCooldown: 6000,
   detectionIntervalMs: 120,
   SAVE_MIRRORED: false,
 };
@@ -103,8 +106,12 @@ window.SPEC_SHEET = {
   const previewStatusMessageEl = document.getElementById('preview-status-message');
 
   const debugFaceEl = document.getElementById('debug-face');
+  const debugFaceBoxEl = document.getElementById('debug-face-box');
+  const debugFacePosEl = document.getElementById('debug-face-pos');
   const debugRoiEl = document.getElementById('debug-roi');
-  const debugSmilesEl = document.getElementById('debug-smiles');
+  const debugRawSmilesEl = document.getElementById('debug-raw-smiles');
+  const debugAcceptedSmilesEl = document.getElementById('debug-accepted-smiles');
+  const debugSmileBoxEl = document.getElementById('debug-smile-box');
   const debugFramesEl = document.getElementById('debug-frames');
   const debugStateEl = document.getElementById('debug-state');
   const debugTriggerEl = document.getElementById('debug-trigger');
@@ -419,32 +426,60 @@ window.SPEC_SHEET = {
     }
   }
 
-  function updateSmileProgressUI(smileFrameCount, requiredFrames, showStability) {
-    const pct = requiredFrames > 0 ? Math.round((smileFrameCount / requiredFrames) * 100) : 0;
-    if (lastProgressPct !== pct) {
-      lastProgressPct = pct;
-      document.documentElement.style.setProperty('--smile-progress', `${pct}%`);
+  function updateSmileProgressUI(
+    smileFrameCount,
+    requiredFrames,
+    showStability,
+    smileHoldElapsedMs = 0,
+    requiredHoldMs = window.SPEC_SHEET.smileHoldMs || 0,
+    cooldownRemainingMs = 0
+  ) {
+    const inCooldown = cooldownRemainingMs > 0;
+    const ringPct = inCooldown
+      ? 0
+      : requiredHoldMs > 0
+        ? Math.min(100, Math.round((smileHoldElapsedMs / requiredHoldMs) * 100))
+        : requiredFrames > 0
+          ? Math.round((smileFrameCount / requiredFrames) * 100)
+          : 0;
+
+    if (lastProgressPct !== ringPct) {
+      lastProgressPct = ringPct;
+      document.documentElement.style.setProperty('--smile-progress', `${ringPct}%`);
       if (smileProgressRingEl) {
-        smileProgressRingEl.style.setProperty('--smile-progress', `${pct}%`);
+        smileProgressRingEl.style.setProperty('--smile-progress', `${ringPct}%`);
       }
     }
 
     if (showStability && window.SmileCaptureCascades?.areClassifiersReady()) {
       const autoOn = window.SmileCaptureGallery?.getState?.().autoSmileEnabled ?? true;
-      const nextText = autoOn
-        ? `${smileFrameCount} / ${requiredFrames} frames`
-        : 'Paused (Manual mode)';
-      if (lastStabilityText !== nextText) {
-        lastStabilityText = nextText;
-        if (cvStatusLabelEl) cvStatusLabelEl.textContent = 'Smile progress';
+      let nextLabel = 'Smile progress';
+      let nextText;
+      let barPct = ringPct;
+
+      if (inCooldown && autoOn) {
+        const secsLeft = Math.ceil(cooldownRemainingMs / 1000);
+        const totalCooldown = window.SPEC_SHEET.captureCooldown || 6000;
+        barPct = Math.min(100, Math.round((cooldownRemainingMs / totalCooldown) * 100));
+        nextLabel = 'Next capture cooldown';
+        nextText = `Ready in ${secsLeft}s`;
+      } else if (!autoOn) {
+        nextText = 'Paused (Manual mode)';
+      } else if (requiredHoldMs > 0) {
+        nextText = `${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s`;
+      } else {
+        nextText = `${smileFrameCount} / ${requiredFrames} frames`;
+      }
+
+      const stabilityKey = `${nextLabel}|${nextText}|${barPct}`;
+      if (lastStabilityText !== stabilityKey) {
+        lastStabilityText = stabilityKey;
+        if (cvStatusLabelEl) cvStatusLabelEl.textContent = nextLabel;
         if (cvStatusTextEl) cvStatusTextEl.textContent = nextText;
-        if (cvProgressFillEl) cvProgressFillEl.style.width = `${pct}%`;
+        if (cvProgressFillEl) cvProgressFillEl.style.width = `${barPct}%`;
         if (cvProgressTrackEl) {
-          cvProgressTrackEl.setAttribute('aria-valuenow', String(pct));
-          cvProgressTrackEl.setAttribute(
-            'aria-valuetext',
-            autoOn ? `${smileFrameCount} of ${requiredFrames} smile frames` : 'Auto-smile paused'
-          );
+          cvProgressTrackEl.setAttribute('aria-valuenow', String(barPct));
+          cvProgressTrackEl.setAttribute('aria-valuetext', `${nextLabel}: ${nextText}`);
         }
       }
     }
@@ -545,8 +580,9 @@ window.SPEC_SHEET = {
     }
 
     if (cvStatusTextEl) {
+      const holdSecs = ((window.SPEC_SHEET.smileHoldMs || 1500) / 1000).toFixed(1);
       cvStatusTextEl.textContent = isReady
-        ? `Ready · 0 / ${window.SPEC_SHEET.consecutiveSmileFrames} frames`
+        ? `Ready · 0.0s / ${holdSecs}s`
         : isFailed
           ? 'Setup failed'
           : `${status.message} ${status.progress || 0}%`;
@@ -588,27 +624,47 @@ window.SPEC_SHEET = {
     return 'Good light';
   }
 
+  function formatBox(rect) {
+    return rect ? `x=${rect.x}, y=${rect.y}, ${rect.width}×${rect.height}` : '—';
+  }
+
   function updateDebugPanel(info) {
     if (debugFaceEl) {
-      debugFaceEl.textContent = info.faceDetected
-        ? info.isFaceWellPositioned
-          ? 'Yes (centered)'
-          : 'Yes (off-center)'
-        : 'No';
+      debugFaceEl.textContent = info.faceDetected ? 'Yes' : 'No';
+    }
+    if (debugFaceBoxEl) {
+      debugFaceBoxEl.textContent = formatBox(info.faceRect);
+    }
+    if (debugFacePosEl) {
+      debugFacePosEl.textContent =
+        info.facePositionStatus ||
+        (info.faceDetected ? (info.isFaceWellPositioned ? 'Centered' : 'Off-center') : 'None');
     }
     if (debugRoiEl) {
-      const r = info.mouthRoi;
-      debugRoiEl.textContent = r ? `x=${r.x}, y=${r.y}, ${r.width}×${r.height}` : '—';
+      debugRoiEl.textContent = formatBox(info.mouthRoi);
     }
-    if (debugSmilesEl) {
-      const raw = info.rawSmileCount ?? 0;
-      const valid = info.validSmileCount ?? 0;
-      debugSmilesEl.textContent = `${valid} valid (${raw} raw)`;
+    if (debugRawSmilesEl) {
+      debugRawSmilesEl.textContent = String(info.rawSmileCount ?? 0);
+    }
+    if (debugAcceptedSmilesEl) {
+      debugAcceptedSmilesEl.textContent = String(info.validSmileCount ?? 0);
+    }
+    if (debugSmileBoxEl) {
+      debugSmileBoxEl.textContent = formatBox(info.smileRect);
     }
     if (debugFramesEl) {
-      const count = info.smileFrameCount ?? 0;
-      const req = info.requiredFrames ?? window.SPEC_SHEET.consecutiveSmileFrames;
-      debugFramesEl.textContent = `${count} / ${req}`;
+      if (info.cooldownRemainingMs > 0) {
+        debugFramesEl.textContent = `Cooldown ${Math.ceil(info.cooldownRemainingMs / 1000)}s`;
+      } else if (info.requiredHoldMs > 0) {
+        const held = (info.smileHoldElapsedMs || 0) / 1000;
+        const reqHold = info.requiredHoldMs / 1000;
+        const pct = Math.min(100, Math.round((held / reqHold) * 100));
+        debugFramesEl.textContent = `${held.toFixed(1)}s / ${reqHold.toFixed(1)}s (${pct}%)`;
+      } else {
+        const count = info.smileFrameCount ?? 0;
+        const req = info.requiredFrames ?? window.SPEC_SHEET.consecutiveSmileFrames;
+        debugFramesEl.textContent = `${count} / ${req}`;
+      }
     }
     if (debugStateEl) {
       debugStateEl.textContent = info.state || 'IDLE';
@@ -624,6 +680,9 @@ window.SPEC_SHEET = {
       state,
       smileFrameCount,
       requiredFrames,
+      smileHoldElapsedMs = 0,
+      requiredHoldMs = window.SPEC_SHEET.smileHoldMs || 0,
+      cooldownRemainingMs = 0,
       lightingStatus = 'good',
       faceDetected = false,
       isFaceWellPositioned = false,
@@ -634,7 +693,14 @@ window.SPEC_SHEET = {
     const STATES = window.SmileCaptureDetection?.DETECTION_STATES;
     if (!STATES) return;
 
-    updateSmileProgressUI(smileFrameCount, requiredFrames, Boolean(activeStream));
+    updateSmileProgressUI(
+      smileFrameCount,
+      requiredFrames,
+      Boolean(activeStream),
+      smileHoldElapsedMs,
+      requiredHoldMs,
+      cooldownRemainingMs
+    );
 
     if (activeStream) {
       updateMirrorAndLensUI(true, lightingStatus);
@@ -647,8 +713,10 @@ window.SPEC_SHEET = {
       return;
     }
 
-    const renderKey = `${state}|${lightingStatus}|${faceDetected}|${isFaceWellPositioned}|${
-      state === STATES.SMILE_DETECTED ? smileFrameCount : ''
+    const cooldownSec = cooldownRemainingMs > 0 ? Math.ceil(cooldownRemainingMs / 1000) : 0;
+    const holdTenth = Math.floor(smileHoldElapsedMs / 100);
+    const renderKey = `${state}|${lightingStatus}|${faceDetected}|${isFaceWellPositioned}|${cooldownSec}|${
+      state === STATES.SMILE_DETECTED ? holdTenth : ''
     }`;
     if (lastRenderedStateKey === renderKey) {
       return;
@@ -657,6 +725,15 @@ window.SPEC_SHEET = {
 
     const lightingText = formatLightingCue(lightingStatus);
     const autoOn = window.SmileCaptureGallery?.getState?.().autoSmileEnabled ?? true;
+
+    if (cooldownSec > 0 && autoOn && state !== STATES.IDLE) {
+      updatePill(previewStatusPillEl, 'state-pill--idle', `Cooldown ${cooldownSec}s`, 'idle');
+      updateFaceGuideVisual(isFaceWellPositioned ? 'centered' : 'idle');
+      if (previewStatusMessageEl) {
+        previewStatusMessageEl.textContent = `Photo saved · Next capture ready in ${cooldownSec}s...`;
+      }
+      return;
+    }
 
     switch (state) {
       case STATES.IDLE:
@@ -711,12 +788,19 @@ window.SPEC_SHEET = {
       case STATES.SMILE_DETECTED: {
         updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Hold smile...', 'smile');
         updateFaceGuideVisual('smiling');
+        const progressLabel =
+          requiredHoldMs > 0
+            ? `${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s`
+            : `${smileFrameCount} / ${requiredFrames}`;
         const msg = autoOn
-          ? `Hold your smile... (${smileFrameCount} / ${requiredFrames})`
-          : `Smile detected (${smileFrameCount} / ${requiredFrames}) · Auto-Smile is off`;
+          ? `Hold your smile... (${progressLabel})`
+          : `Smile detected (${progressLabel}) · Auto-Smile is off`;
         if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
-        if (smileFrameCount === 1) {
-          announceToScreenReader(autoOn ? 'Smile detected. Hold steady.' : 'Smile detected.');
+        if (smileHoldElapsedMs <= 200) {
+          const holdSecs = ((requiredHoldMs || 1500) / 1000).toFixed(1);
+          announceToScreenReader(
+            autoOn ? `Smile detected. Hold steady for ${holdSecs} seconds.` : 'Smile detected.'
+          );
         }
         break;
       }
@@ -750,8 +834,15 @@ window.SPEC_SHEET = {
     if (activeStream) {
       const det = window.SmileCaptureDetection?.getState?.();
       if (det) {
-        updateSmileProgressUI(det.smileFrameCount, det.requiredFrames, true);
-        if (debugFramesEl) debugFramesEl.textContent = `${det.smileFrameCount} / ${det.requiredFrames}`;
+        updateSmileProgressUI(
+          det.smileFrameCount,
+          det.requiredFrames,
+          true,
+          det.smileHoldElapsedMs,
+          det.requiredHoldMs,
+          det.cooldownRemainingMs
+        );
+        updateDebugPanel(det);
       }
     }
     if (debugTriggerEl) {

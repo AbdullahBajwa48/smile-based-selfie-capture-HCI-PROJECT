@@ -450,27 +450,46 @@
     }
   }
 
-  function handleDetectionUpdate({ state, smileFrameCount = 0, requiredFrames = 6 }) {
+  function handleDetectionUpdate({
+    state,
+    smileFrameCount = 0,
+    requiredFrames = 25,
+    smileHoldElapsedMs = 0,
+    requiredHoldMs = 1500,
+    cooldownRemainingMs = 0,
+    smileActiveInFrame,
+  }) {
     const STATES = window.SmileCaptureDetection?.DETECTION_STATES;
     if (!STATES) return;
 
+    const isSmilingNow =
+      typeof smileActiveInFrame === 'boolean'
+        ? smileActiveInFrame
+        : state === STATES.SMILE_DETECTED || state === STATES.SMILE_LOCKED;
+
+    if (cooldownRemainingMs > 0) {
+      if (!isSmilingNow) {
+        hasCapturedCurrentSmile = false;
+      }
+      lastTriggerReason = `Cooldown: ready in ${Math.ceil(cooldownRemainingMs / 1000)}s`;
+      return;
+    }
+
     if (state !== STATES.SMILE_LOCKED) {
-      // Clear single-smile capture latch only when smile genuinely ends (counter decayed
-      // by >= 2 frames or face left/idle), so a 1-frame detection hiccup during a held
-      // smile cannot cause repeated captures on the same smile.
-      if (
-        state === STATES.IDLE ||
-        state === STATES.CAMERA_READY ||
-        smileFrameCount <= Math.max(0, requiredFrames - 2)
-      ) {
+      // Clear single-smile capture latch only when the smile actually ends so one
+      // continuous smile cannot create repeated captures across cooldowns.
+      if (state === STATES.IDLE || state === STATES.CAMERA_READY || (!isSmilingNow && smileHoldElapsedMs === 0)) {
         hasCapturedCurrentSmile = false;
       }
       if (state === STATES.IDLE) {
         lastTriggerReason = 'Idle — camera stopped';
       } else if (state === STATES.SMILE_DETECTED) {
-        lastTriggerReason = `Counting smile frames (${smileFrameCount}/${requiredFrames})`;
+        lastTriggerReason =
+          requiredHoldMs > 0
+            ? `Holding smile (${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s)`
+            : `Counting smile frames (${smileFrameCount}/${requiredFrames})`;
       } else {
-        lastTriggerReason = `Blocked: state=${state} (${smileFrameCount}/${requiredFrames}, requires SMILE_LOCKED)`;
+        lastTriggerReason = `Blocked: state=${state} (requires SMILE_LOCKED)`;
       }
       return;
     }
@@ -486,7 +505,7 @@
     }
 
     if (hasCapturedCurrentSmile) {
-      lastTriggerReason = 'Blocked: current smile already captured';
+      lastTriggerReason = 'Blocked: current smile already captured (relax to reset)';
       return;
     }
 
@@ -499,15 +518,21 @@
     const cooldownMs = getSpec().captureCooldown;
     const elapsed = now - lastAutoCaptureTime;
     if (elapsed < cooldownMs) {
-      lastTriggerReason = `Blocked: cooldown (${Math.ceil(cooldownMs - elapsed)}ms left)`;
+      lastTriggerReason = `Cooldown: ready in ${Math.ceil((cooldownMs - elapsed) / 1000)}s`;
       return;
     }
 
     hasCapturedCurrentSmile = true;
-    lastTriggerReason = `Auto-captured: SMILE_LOCKED (${smileFrameCount}/${requiredFrames} consecutive frames)`;
+    lastTriggerReason =
+      requiredHoldMs > 0
+        ? `Auto-captured: SMILE_LOCKED (${(requiredHoldMs / 1000).toFixed(1)}s hold complete)`
+        : `Auto-captured: SMILE_LOCKED (${smileFrameCount}/${requiredFrames} consecutive frames)`;
     capturePhoto('auto').then((entry) => {
       if (entry) {
-        lastAutoCaptureTime = Date.now();
+        const finishedAt = Date.now();
+        lastAutoCaptureTime = finishedAt;
+        window.SmileCaptureDetection?.setCooldownUntil?.(finishedAt + cooldownMs);
+        window.SmileCaptureDetection?._internal?.resetStability?.();
       } else {
         hasCapturedCurrentSmile = false;
         lastTriggerReason = 'Auto-capture skipped: camera frame not ready';

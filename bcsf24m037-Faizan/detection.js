@@ -57,6 +57,11 @@
   let loopToken = 0;
 
   let smileFrameCount = 0;
+  let smileHoldElapsedMs = 0;
+  let consecutiveFaceMisses = 0;
+  let consecutiveSmileMisses = 0;
+  let lastTickTimeMs = 0;
+  let cooldownUntilMs = 0;
   let isSmileLocked = false;
   let currentDetectionState = DETECTION_STATES.IDLE;
   let isMirroredPreview = true;
@@ -305,31 +310,110 @@
     return 'good';
   }
 
-  function isFaceWithinCenter(faceRect, procW, procH, spec) {
-    if (!faceRect) return false;
+  function evaluateFacePosition(faceRect, procW, procH, spec) {
+    if (!faceRect) return 'None';
+    const meetsMinSize =
+      faceRect.width >= spec.minCenteredFaceSize &&
+      faceRect.height >= spec.minCenteredFaceSize;
+    if (!meetsMinSize) return 'Too small';
+
     const faceCenterX = faceRect.x + faceRect.width * 0.5;
     const faceCenterY = faceRect.y + faceRect.height * 0.5;
     const withinX = Math.abs(faceCenterX - procW * 0.5) <= procW * spec.faceCenterToleranceX;
     const withinY = Math.abs(faceCenterY - procH * 0.5) <= procH * spec.faceCenterToleranceY;
-    const meetsMinSize =
-      faceRect.width >= spec.minCenteredFaceSize &&
-      faceRect.height >= spec.minCenteredFaceSize;
-    return withinX && withinY && meetsMinSize;
+    return withinX && withinY ? 'Centered' : 'Off-center';
   }
 
-  function updateTemporalStability(hasCenteredFace, hasSmile, spec) {
-    if (!hasCenteredFace) {
+  function isFaceWithinCenter(faceRect, procW, procH, spec) {
+    return evaluateFacePosition(faceRect, procW, procH, spec) === 'Centered';
+  }
+
+  /**
+   * Validates a raw Haar smile candidate against mouth proportions and position
+   * inside the lower-half ROI so chin-edge, nostril-top, and tiny off-center
+   * skin noise detections do not pass as confirmed smiles.
+   */
+  function isValidSmileCandidate(candidate, roiW, roiH, faceRect, spec) {
+    if (!candidate || !faceRect || roiW <= 0 || roiH <= 0) return false;
+    const minPropWidth = Math.max(spec.smile.minSize, Math.round(faceRect.width * 0.24));
+    const aspectRatio = candidate.width / Math.max(1, candidate.height);
+    if (candidate.width < minPropWidth || aspectRatio < 1.25) {
+      return false;
+    }
+    const cx = candidate.x + candidate.width * 0.5;
+    const cy = candidate.y + candidate.height * 0.5;
+    return (
+      cx >= roiW * 0.20 &&
+      cx <= roiW * 0.80 &&
+      cy >= roiH * 0.14 &&
+      cy <= roiH * 0.84
+    );
+  }
+
+  function updateTemporalStability(hasCenteredFace, hasSmile, spec, elapsedDtMs) {
+    const now = Date.now();
+    if (now < cooldownUntilMs) {
+      smileHoldElapsedMs = 0;
       smileFrameCount = 0;
+      consecutiveFaceMisses = 0;
+      consecutiveSmileMisses = 0;
       isSmileLocked = false;
+      return hasCenteredFace ? DETECTION_STATES.FACE_DETECTED : DETECTION_STATES.CAMERA_READY;
+    }
+
+    const useHoldTimer = Boolean(spec.smileHoldMs && spec.smileHoldMs > 0);
+
+    if (!hasCenteredFace) {
+      consecutiveFaceMisses += 1;
+      isSmileLocked = false;
+      // Allow up to 2 missed face frames (~250ms) during a 3s hold so a brief
+      // backlit face flicker doesn't wipe out 2+ seconds of smile progress.
+      if (!useHoldTimer || consecutiveFaceMisses >= 3) {
+        smileHoldElapsedMs = 0;
+        smileFrameCount = 0;
+        consecutiveSmileMisses = 0;
+      }
       return DETECTION_STATES.CAMERA_READY;
     }
 
-    // On a negative frame, decay by spec.frameDecay (1) per Spec Sheet v1.0 to
-    // tolerate brief misses, but always clear SMILE_LOCKED immediately.
+    consecutiveFaceMisses = 0;
+
     if (!hasSmile) {
       isSmileLocked = false;
-      smileFrameCount = Math.max(0, smileFrameCount - spec.frameDecay);
+      consecutiveSmileMisses += 1;
+      if (useHoldTimer) {
+        if (consecutiveSmileMisses >= 2) {
+          // 2+ consecutive negative frames reset hold so intermittent detections cannot accumulate
+          smileHoldElapsedMs = 0;
+        } else {
+          const dt = typeof elapsedDtMs === 'number' ? elapsedDtMs : spec.detectionIntervalMs || 120;
+          const decayMs = Math.max(spec.smileHoldDecayMs || 0, dt);
+          smileHoldElapsedMs = Math.max(0, smileHoldElapsedMs - decayMs);
+        }
+        smileFrameCount = Math.floor(
+          (smileHoldElapsedMs / spec.smileHoldMs) * spec.consecutiveSmileFrames
+        );
+      } else {
+        smileFrameCount = Math.max(0, smileFrameCount - spec.frameDecay);
+      }
       return DETECTION_STATES.FACE_DETECTED;
+    }
+
+    consecutiveSmileMisses = 0;
+
+    if (useHoldTimer) {
+      const dt = typeof elapsedDtMs === 'number' ? elapsedDtMs : spec.detectionIntervalMs || 120;
+      smileHoldElapsedMs = Math.min(spec.smileHoldMs, smileHoldElapsedMs + dt);
+      smileFrameCount = Math.min(
+        spec.consecutiveSmileFrames,
+        Math.floor((smileHoldElapsedMs / spec.smileHoldMs) * spec.consecutiveSmileFrames)
+      );
+      if (smileHoldElapsedMs >= spec.smileHoldMs) {
+        isSmileLocked = true;
+        return DETECTION_STATES.SMILE_LOCKED;
+      }
+      isSmileLocked = false;
+      return DETECTION_STATES.SMILE_DETECTED;
     }
 
     smileFrameCount = Math.min(smileFrameCount + 1, spec.consecutiveSmileFrames);
@@ -350,13 +434,19 @@
         state,
         smileFrameCount,
         requiredFrames: spec.consecutiveSmileFrames,
+        smileHoldElapsedMs,
+        requiredHoldMs: spec.smileHoldMs || 0,
+        cooldownRemainingMs: Math.max(0, cooldownUntilMs - Date.now()),
         isSmileLocked,
         lightingStatus: extra.lightingStatus || 'good',
         meanBrightness: extra.meanBrightness ?? null,
         faceDetected: Boolean(extra.faceDetected),
         isFaceWellPositioned: Boolean(extra.isFaceWellPositioned),
+        facePositionStatus: extra.facePositionStatus || 'None',
         faceRect: extra.faceRect || null,
         mouthRoi: extra.mouthRoi || null,
+        smileRect: extra.smileRect || null,
+        smileActiveInFrame: Boolean(extra.smileActiveInFrame),
         rawSmileCount: extra.rawSmileCount ?? 0,
         validSmileCount: extra.validSmileCount ?? 0,
       });
@@ -412,7 +502,8 @@
 
     let facesVec = null;
     let smilesVec = null;
-    let mouthRoiMat = null;
+    let mouthGrayRoi = null;
+    let mouthEqMat = null;
 
     let bestFace = null;
     let mouthRoi = null;
@@ -452,10 +543,11 @@
         }
       }
 
-      isFaceWellPositioned = isFaceWithinCenter(bestFace, procW, procH, spec);
+      const facePositionStatus = evaluateFacePosition(bestFace, procW, procH, spec);
+      isFaceWellPositioned = facePositionStatus === 'Centered';
 
-      // 5. Spec Sheet v1.0 lower-half mouth ROI (0.00*w, 0.50*h, 1.00*w, 0.50*h)
-      //    sliced directly from globally equalized grayscale frame (eqMat)
+      // 5. Lower-half mouth ROI (0.00*w, 0.50*h, 1.00*w, 0.50*h) with local
+      //    equalizeHist so bright walls/windows behind the user do not wash out mouth contrast.
       if (bestFace && isFaceWellPositioned) {
         const roiX = Math.max(0, bestFace.x);
         const halfH = Math.floor(bestFace.height * 0.5);
@@ -463,20 +555,26 @@
         const roiW = Math.min(bestFace.width, procW - roiX);
         const roiH = Math.min(bestFace.height - halfH, procH - roiY);
 
-        const smileMinSizeVal = spec.smile.minSize;
+        const smileMinW = spec.smile.minSize;
+        const smileMinH = spec.smile.minHeight ?? spec.smile.minSize;
 
-        if (roiW >= smileMinSizeVal && roiH >= smileMinSizeVal) {
+        if (roiW >= smileMinW && roiH >= smileMinH) {
           mouthRoi = { x: roiX, y: roiY, width: roiW, height: roiH };
           const roiRect = new cv.Rect(roiX, roiY, roiW, roiH);
-          const sourceGray = spec.histogramEqualization ? eqMat : grayMat;
-          mouthRoiMat = sourceGray.roi(roiRect);
+          mouthGrayRoi = grayMat.roi(roiRect);
+          mouthEqMat = new cv.Mat();
+          if (spec.histogramEqualization) {
+            cv.equalizeHist(mouthGrayRoi, mouthEqMat);
+          } else {
+            mouthGrayRoi.copyTo(mouthEqMat);
+          }
 
           smilesVec = new cv.RectVector();
-          const smileMinSize = new cv.Size(smileMinSizeVal, smileMinSizeVal);
+          const smileMinSize = new cv.Size(smileMinW, smileMinH);
           const smileMaxSize = new cv.Size(0, 0);
 
           smileClassifier.detectMultiScale(
-            mouthRoiMat,
+            mouthEqMat,
             smilesVec,
             spec.smile.scaleFactor,
             spec.smile.minNeighbors,
@@ -486,10 +584,13 @@
           );
 
           rawSmileCount = smilesVec.size();
-          validSmileCount = rawSmileCount;
           let maxSmileArea = 0;
           for (let j = 0; j < rawSmileCount; j += 1) {
             const smileCandidate = smilesVec.get(j);
+            if (!isValidSmileCandidate(smileCandidate, roiW, roiH, bestFace, spec)) {
+              continue;
+            }
+            validSmileCount += 1;
             const smileArea = smileCandidate.width * smileCandidate.height;
             if (smileArea > maxSmileArea) {
               maxSmileArea = smileArea;
@@ -504,21 +605,36 @@
         }
       }
     } finally {
-      // Strictly delete temporary Mat ROI and RectVector objects every frame
-      if (mouthRoiMat && typeof mouthRoiMat.delete === 'function') mouthRoiMat.delete();
+      // Strictly delete temporary Mat ROI, Mat, and RectVector objects every frame
+      if (mouthEqMat && typeof mouthEqMat.delete === 'function') mouthEqMat.delete();
+      if (mouthGrayRoi && typeof mouthGrayRoi.delete === 'function') mouthGrayRoi.delete();
       if (smilesVec && typeof smilesVec.delete === 'function') smilesVec.delete();
       if (facesVec && typeof facesVec.delete === 'function') facesVec.delete();
     }
 
-    const nextState = updateTemporalStability(isFaceWellPositioned, Boolean(bestSmile), spec);
+    const now = Date.now();
+    const elapsedDtMs = lastTickTimeMs > 0
+      ? Math.min(Math.max(now - lastTickTimeMs, 0), 300)
+      : spec.detectionIntervalMs;
+    lastTickTimeMs = now;
+
+    const nextState = updateTemporalStability(
+      isFaceWellPositioned,
+      Boolean(bestSmile),
+      spec,
+      elapsedDtMs
+    );
     renderDetections(bestFace, mouthRoi, bestSmile, isFaceWellPositioned, procW, procH, videoW, videoH);
     emitStateUpdate(nextState, {
       lightingStatus,
       meanBrightness,
       faceDetected: Boolean(bestFace),
       isFaceWellPositioned,
+      facePositionStatus: evaluateFacePosition(bestFace, procW, procH, spec),
       faceRect: bestFace,
       mouthRoi,
+      smileRect: bestSmile,
+      smileActiveInFrame: Boolean(bestSmile),
       rawSmileCount,
       validSmileCount,
     });
@@ -563,6 +679,10 @@
     isRunning = true;
     const token = ++loopToken;
     smileFrameCount = 0;
+    smileHoldElapsedMs = 0;
+    consecutiveFaceMisses = 0;
+    consecutiveSmileMisses = 0;
+    lastTickTimeMs = 0;
     isSmileLocked = false;
     emitStateUpdate(DETECTION_STATES.CAMERA_READY);
     scheduleNextTick(token);
@@ -578,10 +698,26 @@
     }
 
     smileFrameCount = 0;
+    smileHoldElapsedMs = 0;
+    consecutiveFaceMisses = 0;
+    consecutiveSmileMisses = 0;
+    lastTickTimeMs = 0;
+    cooldownUntilMs = 0;
     isSmileLocked = false;
     clearOverlay();
     releaseReusableMats();
     emitStateUpdate(DETECTION_STATES.IDLE);
+  }
+
+  function setCooldownUntil(timestampMs) {
+    cooldownUntilMs = Math.max(0, Number(timestampMs) || 0);
+    if (Date.now() < cooldownUntilMs) {
+      smileFrameCount = 0;
+      smileHoldElapsedMs = 0;
+      consecutiveFaceMisses = 0;
+      consecutiveSmileMisses = 0;
+      isSmileLocked = false;
+    }
   }
 
   function getState() {
@@ -589,6 +725,9 @@
       state: currentDetectionState,
       smileFrameCount,
       requiredFrames: getSpec().consecutiveSmileFrames,
+      smileHoldElapsedMs,
+      requiredHoldMs: getSpec().smileHoldMs || 0,
+      cooldownRemainingMs: Math.max(0, cooldownUntilMs - Date.now()),
       isSmileLocked,
       isRunning,
     };
@@ -601,18 +740,24 @@
     DETECTION_STATES,
     configure,
     setMirrored,
+    setCooldownUntil,
     startDetection,
     stopDetection,
     getState,
     _internal: {
-      updateTemporalStability: (hasCenteredFace, hasSmile) =>
-        updateTemporalStability(hasCenteredFace, hasSmile, getSpec()),
+      updateTemporalStability: (hasCenteredFace, hasSmile, elapsedDtMs) =>
+        updateTemporalStability(hasCenteredFace, hasSmile, getSpec(), elapsedDtMs),
       mapRectToOverlay,
       isFaceWithinCenter: (faceRect, procW, procH) =>
         isFaceWithinCenter(faceRect, procW, procH, getSpec()),
+      isValidSmileCandidate: (candidate, roiW, roiH, faceRect) =>
+        isValidSmileCandidate(candidate, roiW, roiH, faceRect, getSpec()),
       evaluateLighting: (meanBrightness) => evaluateLighting(meanBrightness, getSpec()),
       resetStability: () => {
         smileFrameCount = 0;
+        smileHoldElapsedMs = 0;
+        consecutiveFaceMisses = 0;
+        consecutiveSmileMisses = 0;
         isSmileLocked = false;
       },
     },
