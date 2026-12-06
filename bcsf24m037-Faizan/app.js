@@ -1323,12 +1323,23 @@ window.SPEC_SHEET = {
   initializeEngine();
 
   /* ------------------------------------------------------------------------
-     10. STUDIO VIEW NAVIGATION & SETTINGS SYNC (Reference UI Kit)
+     10. STUDIO VIEW NAVIGATION, MOBILE DRAWER & SETTINGS SYNC
      ------------------------------------------------------------------------ */
   const appShellEl = document.getElementById('app-shell');
+  const studioSidebarEl = document.getElementById('studio-sidebar');
+  const sidebarBackdropEl = document.getElementById('sidebar-backdrop');
+  const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+  const sidebarCloseBtn = document.getElementById('sidebar-close-btn');
   const viewHomeEl = document.getElementById('view-home');
   const viewCameraEl = document.getElementById('view-camera');
   const viewSettingsEl = document.getElementById('view-settings');
+  const heroHeadingEl = document.getElementById('hero-heading');
+  const headerSubtitleEl = document.getElementById('header-subtitle');
+  const headerGetStartedBtn = document.getElementById('header-get-started-btn');
+  const sidebarGalleryBadgeEl = document.getElementById('sidebar-gallery-badge');
+  const mobileGalleryBadgeEl = document.getElementById('mobile-gallery-badge');
+  const cameraGalleryCountEl = document.getElementById('camera-gallery-count');
+  const galleryCountSourceEl = document.getElementById('gallery-count');
   const navButtons = document.querySelectorAll('[data-view-target]');
   const promptAllowCameraBtn = document.getElementById('prompt-allow-camera-btn');
   const homeStartDetectingBtn = document.getElementById('home-start-detecting-btn');
@@ -1336,6 +1347,70 @@ window.SPEC_SHEET = {
   const settingsShutterSoundInput = document.getElementById('settings-shutter-sound');
   const settingsSaveMirroredInput = document.getElementById('settings-save-mirrored');
   const themeChoiceButtons = document.querySelectorAll('[data-theme-choice]');
+
+  const PAGE_HEADERS = {
+    home: {
+      html: 'Detect Smiles with <span class="text-accent">AI Magic</span>',
+      subtitle: 'Welcome to your offline automatic selfie studio.',
+      ctaText: 'Camera Studio',
+      ctaTarget: 'camera',
+    },
+    camera: {
+      html: 'Live <span class="text-accent">Camera Studio</span>',
+      subtitle: 'Center your face and smile naturally—100% offline in your browser.',
+      ctaText: 'My Gallery',
+      ctaTarget: 'gallery',
+    },
+    gallery: {
+      html: 'My <span class="text-accent">Gallery</span>',
+      subtitle: 'Inspect, retake, download, or manage your captured selfies.',
+      ctaText: 'Back to Camera',
+      ctaTarget: 'camera',
+    },
+    settings: {
+      html: 'Studio <span class="text-accent">Settings</span>',
+      subtitle: 'Customize auto-capture, shutter audio, mirroring, and theme.',
+      ctaText: 'Camera Studio',
+      ctaTarget: 'camera',
+    },
+  };
+
+  function setMobileSidebarOpen(open) {
+    const isOpen = Boolean(open);
+    if (studioSidebarEl) {
+      studioSidebarEl.classList.toggle('is-drawer-open', isOpen);
+    }
+    if (sidebarBackdropEl) {
+      sidebarBackdropEl.hidden = !isOpen;
+    }
+    if (mobileMenuBtn) {
+      mobileMenuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    }
+  }
+
+  function syncGalleryBadges() {
+    const count = window.SmileCaptureGallery?.getState?.().count ?? 0;
+    const label = String(count);
+    if (sidebarGalleryBadgeEl) {
+      sidebarGalleryBadgeEl.textContent = label;
+      sidebarGalleryBadgeEl.hidden = count === 0;
+    }
+    if (mobileGalleryBadgeEl) {
+      mobileGalleryBadgeEl.textContent = label;
+      mobileGalleryBadgeEl.hidden = count === 0;
+    }
+    if (cameraGalleryCountEl) {
+      cameraGalleryCountEl.textContent = `${count} ${count === 1 ? 'photo' : 'photos'}`;
+    }
+  }
+
+  function syncPhotoInspectionClass() {
+    if (!viewCameraEl || !previewContainerEl) return;
+    viewCameraEl.classList.toggle(
+      'is-inspecting-photo',
+      previewContainerEl.classList.contains('is-viewing-photo')
+    );
+  }
 
   function switchStudioView(targetView) {
     const view = ['camera', 'home', 'gallery', 'settings'].includes(targetView)
@@ -1348,13 +1423,34 @@ window.SPEC_SHEET = {
 
     if (viewHomeEl) viewHomeEl.hidden = view !== 'home';
     if (viewSettingsEl) viewSettingsEl.hidden = view !== 'settings';
-    if (viewCameraEl) viewCameraEl.hidden = view === 'home' || view === 'settings';
+    if (viewCameraEl) viewCameraEl.hidden = view !== 'camera' && view !== 'gallery';
+
+    if (view === 'camera' && previewContainerEl?.classList.contains('is-viewing-photo')) {
+      window.SmileCaptureGallery?.retakePhoto?.();
+    }
+
+    const headerInfo = PAGE_HEADERS[view] || PAGE_HEADERS.camera;
+    if (heroHeadingEl) heroHeadingEl.innerHTML = headerInfo.html;
+    if (headerSubtitleEl) headerSubtitleEl.textContent = headerInfo.subtitle;
+    if (headerGetStartedBtn) {
+      headerGetStartedBtn.textContent = headerInfo.ctaText;
+      headerGetStartedBtn.dataset.viewTarget = headerInfo.ctaTarget;
+    }
 
     document.querySelectorAll('.nav-item[data-view-target]').forEach((btn) => {
       const isActive = btn.dataset.viewTarget === view;
       btn.classList.toggle('nav-item--active', isActive);
       btn.setAttribute('aria-current', isActive ? 'page' : 'false');
     });
+
+    document.querySelectorAll('.mobile-nav-item[data-view-target]').forEach((btn) => {
+      const isActive = btn.dataset.viewTarget === view;
+      btn.classList.toggle('mobile-nav-item--active', isActive);
+      btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+    });
+
+    setMobileSidebarOpen(false);
+    syncPhotoInspectionClass();
 
     if (view === 'camera' && activeStream) {
       window.requestAnimationFrame(() => drawPreviewFrame());
@@ -1366,6 +1462,57 @@ window.SPEC_SHEET = {
       switchStudioView(btn.dataset.viewTarget);
     });
   });
+
+  if (mobileMenuBtn) {
+    mobileMenuBtn.addEventListener('click', () => {
+      const isOpen = studioSidebarEl?.classList.contains('is-drawer-open');
+      setMobileSidebarOpen(!isOpen);
+    });
+  }
+
+  if (sidebarCloseBtn) {
+    sidebarCloseBtn.addEventListener('click', () => setMobileSidebarOpen(false));
+  }
+
+  if (sidebarBackdropEl) {
+    sidebarBackdropEl.addEventListener('click', () => setMobileSidebarOpen(false));
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && studioSidebarEl?.classList.contains('is-drawer-open')) {
+      setMobileSidebarOpen(false);
+    }
+  });
+
+  if (retakeBtn) {
+    retakeBtn.addEventListener('click', () => {
+      if (appShellEl?.dataset.activeView === 'gallery') {
+        switchStudioView('camera');
+      }
+    });
+  }
+
+  if (backToCameraBtn) {
+    backToCameraBtn.addEventListener('click', () => {
+      switchStudioView('camera');
+    });
+  }
+
+  if (typeof MutationObserver === 'function') {
+    if (galleryCountSourceEl) {
+      new MutationObserver(syncGalleryBadges).observe(galleryCountSourceEl, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+    if (previewContainerEl) {
+      new MutationObserver(syncPhotoInspectionClass).observe(previewContainerEl, {
+        attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+  }
 
   if (promptAllowCameraBtn) {
     promptAllowCameraBtn.addEventListener('click', () => {
@@ -1427,5 +1574,6 @@ window.SPEC_SHEET = {
     });
   });
 
+  syncGalleryBadges();
   switchStudioView('camera');
 })();
