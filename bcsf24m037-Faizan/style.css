@@ -239,10 +239,13 @@ button {
   flex-shrink: 0;
 }
 
-.brand-logo svg {
+.brand-logo svg,
+.brand-logo img {
   width: 100%;
   height: 100%;
   display: block;
+  border-radius: 10px;
+  object-fit: cover;
 }
 
 .brand-copy {

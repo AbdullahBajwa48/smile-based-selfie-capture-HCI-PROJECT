@@ -5,7 +5,7 @@
  * and Cache-First for large static OpenCV.js / Haar Cascade model files.
  */
 
-const CACHE_NAME = 'smile-capture-v9';
+const CACHE_NAME = 'smile-capture-v10';
 
 const PRECACHE_ASSETS = [
   './',
@@ -16,6 +16,12 @@ const PRECACHE_ASSETS = [
   './detection.js',
   './capture.js',
   './manifest.json',
+  './favicon.ico',
+  './icons/favicon-32.png',
+  './icons/favicon-64.png',
+  './icons/icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   './models/opencv.js',
   './models/haarcascade_frontalface_default.xml',
   './models/haarcascade_smile.xml',
