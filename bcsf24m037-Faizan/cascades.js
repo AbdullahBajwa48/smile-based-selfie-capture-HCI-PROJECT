@@ -25,13 +25,27 @@
     },
   };
 
+  const AI_MODEL_PATHS = {
+    yunet: {
+      virtualFile: 'face_detection_yunet_2023mar.onnx',
+      url: 'models/face_detection_yunet_2023mar.onnx',
+    },
+    fer: {
+      virtualFile: 'facial_expression_recognition_mobilefacenet_2022july.onnx',
+      url: 'models/facial_expression_recognition_mobilefacenet_2022july.onnx',
+    },
+  };
+
   let cvInstance = null;
   let faceClassifier = null;
   let smileClassifier = null;
+  let yunetDetector = null;
+  let ferNet = null;
 
   let openCVPromise = null;
   let initAllPromise = null;
   let initialized = false;
+  let aiInitialized = false;
 
   /**
    * Returns true once OpenCV.js runtime and core constructors are available.
@@ -56,6 +70,18 @@
         !faceClassifier.empty() &&
         smileClassifier &&
         !smileClassifier.empty()
+    );
+  }
+
+  /**
+   * Returns true when both YuNet face detector and MobileFaceNet expression net are loaded.
+   */
+  function areAiModelsReady() {
+    return Boolean(
+      aiInitialized &&
+        isOpenCVReady() &&
+        yunetDetector &&
+        ferNet
     );
   }
 
@@ -201,6 +227,31 @@
   }
 
   /**
+   * Fetches an ONNX binary file and writes it into OpenCV's virtual filesystem.
+   */
+  async function loadBinaryIntoVirtualFS(cv, virtualFile, url) {
+    const response = await fetch(url, { cache: 'no-cache' });
+    if (!response.ok) {
+      throw new Error(`Missing or inaccessible model file: ${virtualFile} (HTTP ${response.status}).`);
+    }
+
+    const buffer = await response.arrayBuffer();
+    if (!buffer || buffer.byteLength === 0) {
+      throw new Error(`Model file is empty: ${virtualFile}.`);
+    }
+
+    const bytes = new Uint8Array(buffer);
+
+    try {
+      cv.FS_unlink(`/${virtualFile}`);
+    } catch {
+      // File did not exist in VFS yet
+    }
+
+    cv.FS_createDataFile('/', virtualFile, bytes, true, false, false);
+  }
+
+  /**
    * Loads and verifies a single cv.CascadeClassifier from XML.
    */
   async function loadSingleClassifier(key) {
@@ -254,6 +305,63 @@
     }
     smileClassifier = await loadSingleClassifier('smile');
     return smileClassifier;
+  }
+
+  /**
+   * Loads YuNet face detector + MobileFaceNet expression recognition ONNX models.
+   */
+  async function loadAiModels() {
+    if (areAiModelsReady()) {
+      return { yunetDetector, ferNet };
+    }
+    if (!isOpenCVReady()) {
+      throw new Error('OpenCV.js is not initialized yet.');
+    }
+    if (
+      typeof cvInstance.FaceDetectorYN !== 'function' ||
+      typeof cvInstance.readNetFromONNX !== 'function'
+    ) {
+      throw new Error('Current OpenCV.js build does not expose FaceDetectorYN / readNetFromONNX.');
+    }
+
+    const spec = window.SPEC_SHEET || {};
+    const scoreThresh = typeof spec.yunetScoreThreshold === 'number' ? spec.yunetScoreThreshold : 0.75;
+    const nmsThresh = typeof spec.yunetNmsThreshold === 'number' ? spec.yunetNmsThreshold : 0.30;
+    const topK = typeof spec.yunetTopK === 'number' ? spec.yunetTopK : 5000;
+
+    await Promise.all([
+      loadBinaryIntoVirtualFS(cvInstance, AI_MODEL_PATHS.yunet.virtualFile, AI_MODEL_PATHS.yunet.url),
+      loadBinaryIntoVirtualFS(cvInstance, AI_MODEL_PATHS.fer.virtualFile, AI_MODEL_PATHS.fer.url),
+    ]);
+
+    if (yunetDetector) {
+      yunetDetector.delete();
+      yunetDetector = null;
+    }
+    if (ferNet) {
+      ferNet.delete();
+      ferNet = null;
+    }
+
+    yunetDetector = new cvInstance.FaceDetectorYN(
+      `/${AI_MODEL_PATHS.yunet.virtualFile}`,
+      '',
+      new cvInstance.Size(320, 320),
+      scoreThresh,
+      nmsThresh,
+      topK
+    );
+
+    ferNet = cvInstance.readNetFromONNX(`/${AI_MODEL_PATHS.fer.virtualFile}`);
+    if (typeof ferNet.setPreferableBackend === 'function' && typeof cvInstance.DNN_BACKEND_OPENCV === 'number') {
+      ferNet.setPreferableBackend(cvInstance.DNN_BACKEND_OPENCV);
+    }
+    if (typeof ferNet.setPreferableTarget === 'function' && typeof cvInstance.DNN_TARGET_CPU === 'number') {
+      ferNet.setPreferableTarget(cvInstance.DNN_TARGET_CPU);
+    }
+
+    aiInitialized = true;
+    return { yunetDetector, ferNet };
   }
 
   /**
@@ -335,14 +443,32 @@
 
         await loadSmileCascade();
         smileReady = true;
+
+        notify({
+          step: 'ai-loading',
+          message: 'Loading AI expression models...',
+          opencvReady: true,
+          faceReady: true,
+          smileReady: true,
+          progress: 90,
+        });
+
+        try {
+          await loadAiModels();
+        } catch (aiErr) {
+          console.warn('AI ONNX models unavailable; falling back to Haar cascades:', aiErr);
+          aiInitialized = false;
+        }
+
         initialized = true;
 
         notify({
           step: 'ready',
-          message: 'Smile classifier ready.',
+          message: aiInitialized ? 'AI smile detector ready.' : 'Smile classifier ready.',
           opencvReady: true,
           faceReady: true,
           smileReady: true,
+          aiReady: aiInitialized,
           progress: 100,
         });
 
@@ -379,11 +505,13 @@
     return {
       faceClassifier,
       smileClassifier,
+      yunetDetector,
+      ferNet,
     };
   }
 
   /**
-   * Properly deletes WASM CascadeClassifier objects to free memory.
+   * Properly deletes WASM CascadeClassifier and DNN objects to free memory.
    */
   function dispose() {
     if (faceClassifier) {
@@ -394,7 +522,16 @@
       smileClassifier.delete();
       smileClassifier = null;
     }
+    if (yunetDetector) {
+      yunetDetector.delete();
+      yunetDetector = null;
+    }
+    if (ferNet) {
+      ferNet.delete();
+      ferNet = null;
+    }
     initialized = false;
+    aiInitialized = false;
     initAllPromise = null;
   }
 
@@ -406,8 +543,10 @@
     loadOpenCV,
     loadFaceCascade,
     loadSmileCascade,
+    loadAiModels,
     isOpenCVReady,
     areClassifiersReady,
+    areAiModelsReady,
     getCV,
     getClassifiers,
     dispose,
