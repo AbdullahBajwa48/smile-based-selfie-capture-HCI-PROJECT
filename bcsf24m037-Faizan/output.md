@@ -10,7 +10,7 @@
 
 ---
 
-## Problems I Faced & How We Solved Them
+## Problems I Faced & How I Solved Them
 
 ### 1. Desktop UI Scrolling & Shrinked Screen (Stage 1)
 - **Problem**: Main capture button wasn't visible without scrolling first, and after resizing the screen looked shrinked.
