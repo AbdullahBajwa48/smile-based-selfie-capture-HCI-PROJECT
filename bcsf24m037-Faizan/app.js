@@ -1375,6 +1375,32 @@ window.SPEC_SHEET = {
     },
   };
 
+  const SIDEBAR_STORAGE_KEY = 'smileCapture.sidebarHidden';
+
+  function isDesktopViewport() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1025px)').matches;
+  }
+
+  function setSidebarHiddenDesktop(hidden) {
+    const isHidden = Boolean(hidden);
+    if (appShellEl) {
+      appShellEl.classList.toggle('is-sidebar-hidden', isHidden);
+    }
+    try {
+      window.localStorage?.setItem(SIDEBAR_STORAGE_KEY, isHidden ? '1' : '0');
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+    if (mobileMenuBtn && isDesktopViewport()) {
+      mobileMenuBtn.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
+      mobileMenuBtn.setAttribute('aria-label', isHidden ? 'Show navigation sidebar' : 'Hide navigation sidebar');
+      mobileMenuBtn.title = isHidden ? 'Show sidebar' : 'Hide sidebar';
+    }
+    if (activeStream) {
+      window.requestAnimationFrame(() => drawPreviewFrame());
+    }
+  }
+
   function setMobileSidebarOpen(open) {
     const isOpen = Boolean(open);
     if (studioSidebarEl) {
@@ -1383,8 +1409,9 @@ window.SPEC_SHEET = {
     if (sidebarBackdropEl) {
       sidebarBackdropEl.hidden = !isOpen;
     }
-    if (mobileMenuBtn) {
+    if (mobileMenuBtn && !isDesktopViewport()) {
       mobileMenuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      mobileMenuBtn.setAttribute('aria-label', isOpen ? 'Close navigation sidebar' : 'Open navigation sidebar');
     }
   }
 
@@ -1465,13 +1492,32 @@ window.SPEC_SHEET = {
 
   if (mobileMenuBtn) {
     mobileMenuBtn.addEventListener('click', () => {
-      const isOpen = studioSidebarEl?.classList.contains('is-drawer-open');
-      setMobileSidebarOpen(!isOpen);
+      if (isDesktopViewport()) {
+        const currentlyHidden = appShellEl?.classList.contains('is-sidebar-hidden');
+        setSidebarHiddenDesktop(!currentlyHidden);
+      } else {
+        const isOpen = studioSidebarEl?.classList.contains('is-drawer-open');
+        setMobileSidebarOpen(!isOpen);
+      }
     });
   }
 
   if (sidebarCloseBtn) {
-    sidebarCloseBtn.addEventListener('click', () => setMobileSidebarOpen(false));
+    sidebarCloseBtn.addEventListener('click', () => {
+      if (isDesktopViewport()) {
+        setSidebarHiddenDesktop(true);
+      } else {
+        setMobileSidebarOpen(false);
+      }
+    });
+  }
+
+  try {
+    if (window.localStorage?.getItem(SIDEBAR_STORAGE_KEY) === '1') {
+      setSidebarHiddenDesktop(true);
+    }
+  } catch {
+    // Ignore storage access errors
   }
 
   if (sidebarBackdropEl) {
