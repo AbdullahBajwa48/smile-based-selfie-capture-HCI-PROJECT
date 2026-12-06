@@ -17,41 +17,50 @@
   <a class="skip-link" href="#main-content">Skip to main content</a>
 
   <div id="app-shell" class="app-shell" data-active-view="camera">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
     <!-- =========================================================
-         LEFT NAVIGATION SIDEBAR (Deep Navy Studio Rail)
+         LEFT NAVIGATION SIDEBAR (Desktop Rail / Mobile Slide-Out Drawer)
          ========================================================= -->
-    <aside class="studio-sidebar" aria-label="Application navigation and status">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 36 36" fill="none">
-            <rect width="36" height="36" rx="10" fill="#1664EB"/>
-            <path d="M8.5 13.5C8.5 12.12 9.62 11 11 11H13.5L15 8.8H21L22.5 11H25C26.38 11 27.5 12.12 27.5 13.5V24.5C27.5 25.88 26.38 27 25 27H11C9.62 27 8.5 25.88 8.5 24.5V13.5Z" fill="#FFFFFF"/>
-            <circle cx="18" cy="19" r="5.2" fill="#0D244D"/>
-            <circle cx="16.4" cy="17.8" r="0.8" fill="#FFFFFF"/>
-            <circle cx="19.6" cy="17.8" r="0.8" fill="#FFFFFF"/>
-            <path d="M15.8 20.2C16.4 21.2 17.2 21.6 18 21.6C18.8 21.6 19.6 21.2 20.2 20.2" stroke="#22C55E" stroke-width="1.4" stroke-linecap="round"/>
+    <aside id="studio-sidebar" class="studio-sidebar" aria-label="Application navigation and status">
+      <div class="brand-row">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg viewBox="0 0 36 36" fill="none">
+              <rect width="36" height="36" rx="10" fill="#1664EB"/>
+              <path d="M8.5 13.5C8.5 12.12 9.62 11 11 11H13.5L15 8.8H21L22.5 11H25C26.38 11 27.5 12.12 27.5 13.5V24.5C27.5 25.88 26.38 27 25 27H11C9.62 27 8.5 25.88 8.5 24.5V13.5Z" fill="#FFFFFF"/>
+              <circle cx="18" cy="19" r="5.2" fill="#0D244D"/>
+              <circle cx="16.4" cy="17.8" r="0.8" fill="#FFFFFF"/>
+              <circle cx="19.6" cy="17.8" r="0.8" fill="#FFFFFF"/>
+              <path d="M15.8 20.2C16.4 21.2 17.2 21.6 18 21.6C18.8 21.6 19.6 21.2 20.2 20.2" stroke="#22C55E" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="brand-copy">
+            <span class="brand-title">Smile Capture</span>
+            <p class="brand-subtitle">Automatic Selfie Studio</p>
+          </div>
+        </div>
+        <button type="button" id="sidebar-close-btn" class="sidebar-close-btn" aria-label="Close navigation menu">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
           </svg>
-        </div>
-        <div class="brand-copy">
-          <span class="brand-title">Smile Capture</span>
-          <p class="brand-subtitle">Automatic Selfie Studio</p>
-        </div>
+        </button>
       </div>
 
-      <nav class="sidebar-nav" aria-label="Workspace sections">
+      <nav class="sidebar-nav" aria-label="Workspace pages">
+        <button type="button" class="nav-item" data-view-target="home">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3.5 9.5L10 4L16.5 9.5V16C16.5 16.55 16.05 17 15.5 17H12V12.5H8V17H4.5C3.95 17 3.5 16.55 3.5 16V9.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          </svg>
+          <span>Home</span>
+        </button>
+
         <button type="button" class="nav-item nav-item--active" data-view-target="camera">
           <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.7"/>
             <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
           </svg>
           <span>Camera Studio</span>
-        </button>
-
-        <button type="button" class="nav-item" data-view-target="home">
-          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-            <path d="M3.5 9.5L10 4L16.5 9.5V16C16.5 16.55 16.05 17 15.5 17H12V12.5H8V17H4.5C3.95 17 3.5 16.55 3.5 16V9.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-          </svg>
-          <span>Home</span>
         </button>
 
         <button type="button" class="nav-item" data-view-target="gallery">
@@ -61,6 +70,7 @@
             <path d="M4.5 14L8.2 10.5L11 13L13.2 11L15.8 14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>My Gallery</span>
+          <span id="sidebar-gallery-badge" class="nav-badge" hidden>0</span>
         </button>
 
         <button type="button" class="nav-item" data-view-target="settings">
@@ -114,11 +124,26 @@
     <div class="studio-main">
       <!-- Top Bar -->
       <header class="app-header">
-        <div class="header-copy">
-          <h1 id="hero-heading" class="hero-title">
-            Detect Smiles with <span class="text-accent">AI Magic</span>
-          </h1>
-          <p class="header-subtitle">Center your face and smile naturally—100% offline in your browser.</p>
+        <div class="header-leading">
+          <button
+            type="button"
+            id="mobile-menu-btn"
+            class="mobile-menu-btn"
+            aria-label="Open navigation menu"
+            aria-expanded="false"
+            aria-controls="studio-sidebar"
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H16.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            </svg>
+          </button>
+
+          <div class="header-copy">
+            <h1 id="hero-heading" class="hero-title">
+              Live <span class="text-accent">Camera Studio</span>
+            </h1>
+            <p id="header-subtitle" class="header-subtitle">Center your face and smile naturally—100% offline in your browser.</p>
+          </div>
         </div>
 
         <div class="header-actions">
@@ -382,9 +407,21 @@
             </div>
           </div>
 
-          <!-- RIGHT COLUMN: Capture Controls (Card 4), My Gallery (Card 5) & States -->
+          <!-- RIGHT COLUMN: Capture Actions & Gallery (Gallery View) + States (Camera View) -->
           <div class="studio-side-column">
-            <!-- Card 4: Capture Actions -->
+            <!-- Quick Gallery Link Card shown cleanly on Camera Studio -->
+            <section class="panel-card quick-gallery-card" aria-labelledby="quick-gallery-heading">
+              <div class="panel-card-header">
+                <h2 id="quick-gallery-heading" class="card-heading">Captured Selfies</h2>
+                <span id="camera-gallery-count" class="card-sub-pill">0 photos</span>
+              </div>
+              <p class="quick-gallery-desc">Captured photos are stored on the My Gallery page so Camera Studio stays clean.</p>
+              <button type="button" class="secondary-pill-btn quick-gallery-btn" data-view-target="gallery">
+                <span>Open My Gallery</span>
+              </button>
+            </section>
+
+            <!-- Card 4: Capture Actions (Shown on My Gallery Page) -->
             <section class="panel-card capture-card" aria-labelledby="capture-actions-heading">
               <div class="panel-card-header">
                 <h2 id="capture-actions-heading" class="card-heading">Capture Result &amp; Actions</h2>
@@ -584,6 +621,46 @@
         </section>
       </main>
     </div>
+
+    <!-- =========================================================
+         MOBILE BOTTOM NAVIGATION BAR (<= 768px)
+         ========================================================= -->
+    <nav class="mobile-bottom-nav" aria-label="Mobile page navigation">
+      <button type="button" class="mobile-nav-item" data-view-target="home">
+        <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M3.5 9.5L10 4L16.5 9.5V16C16.5 16.55 16.05 17 15.5 17H12V12.5H8V17H4.5C3.95 17 3.5 16.55 3.5 16V9.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        </svg>
+        <span>Home</span>
+      </button>
+
+      <button type="button" class="mobile-nav-item mobile-nav-item--active" data-view-target="camera">
+        <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        </svg>
+        <span>Camera</span>
+      </button>
+
+      <button type="button" class="mobile-nav-item" data-view-target="gallery">
+        <span class="mobile-nav-icon-wrap">
+          <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3" y="3.5" width="14" height="13" rx="2" stroke="currentColor" stroke-width="1.7"/>
+            <circle cx="7.5" cy="8" r="1.3" fill="currentColor"/>
+            <path d="M4.5 14L8.2 10.5L11 13L13.2 11L15.8 14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span id="mobile-gallery-badge" class="mobile-nav-badge" hidden>0</span>
+        </span>
+        <span>Gallery</span>
+      </button>
+
+      <button type="button" class="mobile-nav-item" data-view-target="settings">
+        <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <circle cx="10" cy="10" r="2.6" stroke="currentColor" stroke-width="1.7"/>
+          <path d="M10 3.2V4.8M10 15.2V16.8M3.2 10H4.8M15.2 10H16.8M5.2 5.2L6.3 6.3M13.7 13.7L14.8 14.8M14.8 5.2L13.7 6.3M6.3 13.7L5.2 14.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span>Settings</span>
+      </button>
+    </nav>
   </div>
 </body>
 </html>
