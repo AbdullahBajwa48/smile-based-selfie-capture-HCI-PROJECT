@@ -1306,4 +1306,111 @@ window.SPEC_SHEET = {
   setCameraUIState(CAMERA_STATES.OFF);
   registerServiceWorker();
   initializeEngine();
+
+  /* ------------------------------------------------------------------------
+     10. STUDIO VIEW NAVIGATION & SETTINGS SYNC (Reference UI Kit)
+     ------------------------------------------------------------------------ */
+  const appShellEl = document.getElementById('app-shell');
+  const viewHomeEl = document.getElementById('view-home');
+  const viewCameraEl = document.getElementById('view-camera');
+  const viewSettingsEl = document.getElementById('view-settings');
+  const navButtons = document.querySelectorAll('[data-view-target]');
+  const promptAllowCameraBtn = document.getElementById('prompt-allow-camera-btn');
+  const homeStartDetectingBtn = document.getElementById('home-start-detecting-btn');
+  const settingsAutoCaptureInput = document.getElementById('settings-auto-capture');
+  const settingsShutterSoundInput = document.getElementById('settings-shutter-sound');
+  const settingsSaveMirroredInput = document.getElementById('settings-save-mirrored');
+  const themeChoiceButtons = document.querySelectorAll('[data-theme-choice]');
+
+  function switchStudioView(targetView) {
+    const view = ['camera', 'home', 'gallery', 'settings'].includes(targetView)
+      ? targetView
+      : 'camera';
+
+    if (appShellEl) {
+      appShellEl.dataset.activeView = view;
+    }
+
+    if (viewHomeEl) viewHomeEl.hidden = view !== 'home';
+    if (viewSettingsEl) viewSettingsEl.hidden = view !== 'settings';
+    if (viewCameraEl) viewCameraEl.hidden = view === 'home' || view === 'settings';
+
+    document.querySelectorAll('.nav-item[data-view-target]').forEach((btn) => {
+      const isActive = btn.dataset.viewTarget === view;
+      btn.classList.toggle('nav-item--active', isActive);
+      btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+    });
+
+    if (view === 'camera' && activeStream) {
+      window.requestAnimationFrame(() => drawPreviewFrame());
+    }
+  }
+
+  navButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      switchStudioView(btn.dataset.viewTarget);
+    });
+  });
+
+  if (promptAllowCameraBtn) {
+    promptAllowCameraBtn.addEventListener('click', () => {
+      startCamera({ facingMode: currentFacingMode });
+    });
+  }
+
+  if (homeStartDetectingBtn) {
+    homeStartDetectingBtn.addEventListener('click', () => {
+      switchStudioView('camera');
+      if (!activeStream) {
+        startCamera({ facingMode: currentFacingMode });
+      }
+    });
+  }
+
+  if (settingsAutoCaptureInput) {
+    settingsAutoCaptureInput.checked = autoSmileCameraInput ? autoSmileCameraInput.checked : true;
+    settingsAutoCaptureInput.addEventListener('change', (event) => {
+      const enabled = Boolean(event.target.checked);
+      syncAutoSmileControls(enabled);
+      window.SmileCaptureGallery?.setAutoSmileEnabled(enabled);
+    });
+  }
+
+  if (autoSmileCameraInput && settingsAutoCaptureInput) {
+    autoSmileCameraInput.addEventListener('change', () => {
+      settingsAutoCaptureInput.checked = autoSmileCameraInput.checked;
+    });
+  }
+
+  if (settingsShutterSoundInput) {
+    settingsShutterSoundInput.checked = !(window.SmileCaptureGallery?.isMuted?.() ?? false);
+    settingsShutterSoundInput.addEventListener('change', (event) => {
+      window.SmileCaptureGallery?.setMuted(!event.target.checked);
+    });
+  }
+
+  if (muteSoundBtn && settingsShutterSoundInput) {
+    muteSoundBtn.addEventListener('click', () => {
+      settingsShutterSoundInput.checked = !(window.SmileCaptureGallery?.isMuted?.() ?? false);
+    });
+  }
+
+  if (settingsSaveMirroredInput) {
+    settingsSaveMirroredInput.checked = Boolean(window.SPEC_SHEET.SAVE_MIRRORED);
+    settingsSaveMirroredInput.addEventListener('change', (event) => {
+      window.SPEC_SHEET.SAVE_MIRRORED = Boolean(event.target.checked);
+    });
+  }
+
+  themeChoiceButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const choice = btn.dataset.themeChoice === 'dark' ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', choice);
+      themeChoiceButtons.forEach((b) => {
+        b.classList.toggle('theme-chip--active', b.dataset.themeChoice === choice);
+      });
+    });
+  });
+
+  switchStudioView('camera');
 })();
