@@ -20,17 +20,27 @@ window.SPEC_SHEET = {
   minCenteredFaceSize: 48,
 
   smile: {
-    scaleFactor: 1.35,
-    minNeighbors: 24,
-    minSize: 32,
-    minHeight: 16,
+    scaleFactor: 1.25,
+    minNeighbors: 15,
+    minSize: 28,
+    minHeight: 14,
   },
+
+  // YuNet face detection + MobileFaceNet facial expression recognition
+  useAiExpressionModel: true,
+  yunetScoreThreshold: 0.75,
+  yunetNmsThreshold: 0.30,
+  yunetTopK: 5000,
+  minHappyProb: 0.58,
+  maxSurprisedProb: 0.20,
+  mouthWidthMin: 0.26,
+  emaAlpha: 0.40,
 
   smileRoiCanonicalWidth: 240,
   smileRoiLocalEqualize: true,
   smileHoldMs: 0,
   smileHoldDecayMs: 80,
-  consecutiveSmileFrames: 8,
+  consecutiveSmileFrames: 6,
   frameDecay: 1,
   captureCooldown: 3000,
   detectionIntervalMs: 120,
@@ -623,6 +633,7 @@ window.SPEC_SHEET = {
       lightingStatus = 'good',
       faceDetected = false,
       isFaceWellPositioned = false,
+      smileFeedback = null,
     } = info;
 
     if (!activeStream && state !== 'IDLE') return;
@@ -652,6 +663,8 @@ window.SPEC_SHEET = {
     const cooldownSec = cooldownRemainingMs > 0 ? Math.ceil(cooldownRemainingMs / 1000) : 0;
     const progressKey = requiredHoldMs > 0 ? Math.floor(smileHoldElapsedMs / 100) : smileFrameCount;
     const renderKey = `${state}|${lightingStatus}|${faceDetected}|${isFaceWellPositioned}|${cooldownSec}|${
+      state === STATES.FACE_DETECTED ? smileFeedback || '' : ''
+    }|${
       state === STATES.SMILE_DETECTED ? progressKey : ''
     }`;
     if (lastRenderedStateKey === renderKey) {
@@ -713,7 +726,9 @@ window.SPEC_SHEET = {
         const msg =
           lightingStatus === 'good'
             ? autoOn
-              ? 'Good light · Face centered. Smile naturally to capture.'
+              ? smileFeedback
+                ? `Good light · ${smileFeedback}`
+                : 'Good light · Face centered. Smile naturally to capture.'
               : 'Face centered. Press Take Photo when ready.'
             : `${lightingText} · Face centered.`;
         if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
