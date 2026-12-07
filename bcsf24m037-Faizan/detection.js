@@ -81,6 +81,23 @@
   let isRunning = false;
   let loopTimerId = null;
   let loopToken = 0;
+  let workerBusy = false;
+  let workerBusySinceMs = 0;
+  let attachedWorker = null;
+  let attachedFerWorker = null;
+  let ferBusy = false;
+  let ferBusySinceMs = 0;
+  let ferDecision = { genuine: false, feedback: null, happyProb: null, surprisedProb: null, happyEma: 0, updatedAt: 0 };
+  let lastProcData = null;
+  let lastProcW = 0;
+  let lastProcH = 0;
+  let workerNoFaceCounter = 0;
+
+  let overlayRafId = null;
+  let overlayTarget = null;
+  let smoothedFace = null;
+  let smoothedSmile = null;
+  let smoothedProgress = 0;
 
   let smileFrameCount = 0;
   let smileHoldElapsedMs = 0;
@@ -247,9 +264,48 @@
      ------------------------------------------------------------------------ */
 
   function clearOverlay() {
+    overlayTarget = null;
+    smoothedFace = null;
+    smoothedSmile = null;
+    smoothedProgress = 0;
     if (!overlayCanvasEl || !overlayCtx || !overlayHasContent) return;
     overlayCtx.clearRect(0, 0, overlayCanvasEl.width, overlayCanvasEl.height);
     overlayHasContent = false;
+  }
+
+  function lerpRect(prev, next, alpha) {
+    if (!next) return null;
+    if (!prev) return { ...next };
+    if (Math.abs(prev.x - next.x) > next.width * 0.65 || Math.abs(prev.y - next.y) > next.height * 0.65) {
+      return { ...next };
+    }
+    return {
+      x: prev.x + (next.x - prev.x) * alpha,
+      y: prev.y + (next.y - prev.y) * alpha,
+      width: prev.width + (next.width - prev.width) * alpha,
+      height: prev.height + (next.height - prev.height) * alpha,
+    };
+  }
+
+  function traceRoundedRectFromTop(ctx, x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+    const midX = x + w * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(midX, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.arcTo(x + w, y, x + w, y + rad, rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.arcTo(x + w, y + h, x + w - rad, y + h, rad);
+    ctx.lineTo(x + rad, y + h);
+    ctx.arcTo(x, y + h, x, y + h - rad, rad);
+    ctx.lineTo(x, y + rad);
+    ctx.arcTo(x, y, x + rad, y, rad);
+    ctx.closePath();
+  }
+
+  function getRoundedRectPerimeter(w, h, r) {
+    const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
+    return Math.max(1, 2 * (w + h) - (8 - 2 * Math.PI) * rad);
   }
 
   /**
@@ -292,33 +348,46 @@
     return { x: drawX, y: drawY, width: drawW, height: drawH };
   }
 
-  function drawLabeledBox(ctx, box, strokeColor, fillColor, label, dashed = false) {
+  function drawLabeledBox(ctx, box, strokeColor, fillColor, label, progress = 0) {
     ctx.save();
-    ctx.lineWidth = dashed ? 1.8 : 2.5;
-    ctx.strokeStyle = strokeColor;
-    ctx.fillStyle = fillColor;
-    if (dashed && typeof ctx.setLineDash === 'function') {
-      ctx.setLineDash([6, 4]);
-    }
-
     const radius = 10;
     const x = Math.round(box.x) + 0.5;
     const y = Math.round(box.y) + 0.5;
     const w = Math.max(0, Math.round(box.width));
     const h = Math.max(0, Math.round(box.height));
 
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(x, y, w, h, radius);
-    } else {
-      ctx.rect(x, y, w, h);
-    }
+    const clampedProgress = Math.max(0, Math.min(1, progress || 0));
+    const showProgress = clampedProgress > 0.01;
+
+    ctx.lineWidth = showProgress ? 2 : 2.5;
+    ctx.strokeStyle = showProgress && clampedProgress < 1 ? 'rgba(56, 189, 248, 0.35)' : strokeColor;
+    ctx.fillStyle = fillColor;
+
+    traceRoundedRectFromTop(ctx, x, y, w, h, radius);
     ctx.fill();
     ctx.stroke();
 
-    if (dashed && typeof ctx.setLineDash === 'function') {
-      ctx.setLineDash([]);
+    // Fill the border of the face rectangle progressively in green while capturing
+    if (showProgress && w > 8 && h > 8) {
+      const perim = getRoundedRectPerimeter(w, h, radius);
+      const fillLen = Math.min(perim, Math.max(4, clampedProgress * perim));
+      traceRoundedRectFromTop(ctx, x, y, w, h, radius);
+      ctx.lineWidth = clampedProgress >= 1 ? 3.5 : 3.2;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = '#22C55E';
+      ctx.shadowColor = 'rgba(34, 197, 94, 0.72)';
+      ctx.shadowBlur = 10;
+      if (clampedProgress < 0.995 && typeof ctx.setLineDash === 'function') {
+        ctx.setLineDash([fillLen, perim + 16]);
+      }
+      ctx.stroke();
+      if (typeof ctx.setLineDash === 'function') {
+        ctx.setLineDash([]);
+      }
+      ctx.shadowBlur = 0;
     }
+
+    const activePillColor = showProgress ? '#22C55E' : strokeColor;
 
     ctx.font = '600 11px Inter, system-ui, sans-serif';
     const textWidth = ctx.measureText(label).width;
@@ -327,7 +396,7 @@
     const tagX = Math.max(4, x);
     const tagY = y - tagH - 4 >= 4 ? y - tagH - 4 : y + 4;
 
-    ctx.fillStyle = strokeColor;
+    ctx.fillStyle = activePillColor;
     ctx.beginPath();
     if (typeof ctx.roundRect === 'function') {
       ctx.roundRect(tagX, tagY, tagW, tagH, 999);
@@ -342,7 +411,19 @@
     ctx.restore();
   }
 
-  function renderDetections(faceRect, smileRect, isCentered, procW, procH, videoW, videoH) {
+  function getTargetCaptureProgress() {
+    const spec = getSpec();
+    if (isSmileLocked) return 1;
+    if (spec.smileHoldMs && spec.smileHoldMs > 0) {
+      return Math.max(0, Math.min(1, smileHoldElapsedMs / spec.smileHoldMs));
+    }
+    if (spec.consecutiveSmileFrames > 0) {
+      return Math.max(0, Math.min(1, smileFrameCount / spec.consecutiveSmileFrames));
+    }
+    return 0;
+  }
+
+  function drawOverlayNow(faceRect, smileRect, isCentered, procW, procH, videoW, videoH, progressVal) {
     if (!overlayCanvasEl || !overlayCtx || !previewEl) return;
 
     if (!faceRect && !smileRect) {
@@ -367,6 +448,8 @@
     overlayCtx.clearRect(0, 0, viewW, viewH);
     overlayHasContent = true;
 
+    const p = Math.max(0, Math.min(1, progressVal || 0));
+
     if (faceRect) {
       const faceBox = mapRectToOverlay(
         faceRect,
@@ -384,14 +467,22 @@
       let faceLabel = 'Center face';
 
       if (isCentered) {
-        faceColor = isSmileLocked ? '#10B98A' : '#38BDF8';
-        faceFill = isSmileLocked
-          ? 'rgba(16, 185, 138, 0.06)'
-          : 'rgba(56, 189, 248, 0.05)';
-        faceLabel = 'Face';
+        if (isSmileLocked || p >= 0.995) {
+          faceColor = '#22C55E';
+          faceFill = 'rgba(34, 197, 94, 0.12)';
+          faceLabel = 'Capturing!';
+        } else if (p > 0.01) {
+          faceColor = '#22C55E';
+          faceFill = 'rgba(34, 197, 94, 0.08)';
+          faceLabel = `Capturing ${Math.round(p * 100)}%`;
+        } else {
+          faceColor = '#38BDF8';
+          faceFill = 'rgba(56, 189, 248, 0.05)';
+          faceLabel = 'Face';
+        }
       }
 
-      drawLabeledBox(overlayCtx, faceBox, faceColor, faceFill, faceLabel);
+      drawLabeledBox(overlayCtx, faceBox, faceColor, faceFill, faceLabel, isCentered ? p : 0);
     }
 
     if (smileRect) {
@@ -406,18 +497,83 @@
         isMirroredPreview
       );
 
-      const smileColor = isSmileLocked ? '#10B98A' : '#FBBF24';
+      const smileColor = isSmileLocked ? '#22C55E' : '#FBBF24';
       const smileFill = isSmileLocked
-        ? 'rgba(16, 185, 138, 0.18)'
+        ? 'rgba(34, 197, 94, 0.18)'
         : 'rgba(251, 191, 36, 0.16)';
       drawLabeledBox(
         overlayCtx,
         smileBox,
         smileColor,
         smileFill,
-        isSmileLocked ? 'Smile Locked' : 'Smile'
+        isSmileLocked ? 'Smile Locked' : 'Smile',
+        0
       );
     }
+  }
+
+  function renderDetections(faceRect, smileRect, isCentered, procW, procH, videoW, videoH) {
+    if (!faceRect && !smileRect) {
+      clearOverlay();
+      return;
+    }
+
+    const targetProgress = getTargetCaptureProgress();
+    overlayTarget = {
+      faceRect,
+      smileRect,
+      isCentered,
+      procW,
+      procH,
+      videoW,
+      videoH,
+      targetProgress,
+    };
+
+    // Draw immediately when RAF loop isn't active (e.g., synchronous unit tests)
+    if (!isRunning || overlayRafId === null) {
+      drawOverlayNow(faceRect, smileRect, isCentered, procW, procH, videoW, videoH, targetProgress);
+    }
+  }
+
+  function startOverlayAnimLoop() {
+    if (overlayRafId !== null || typeof window.requestAnimationFrame !== 'function') return;
+    const step = () => {
+      if (!isRunning) {
+        overlayRafId = null;
+        return;
+      }
+      if (overlayTarget && overlayTarget.faceRect) {
+        smoothedFace = lerpRect(smoothedFace, overlayTarget.faceRect, 0.45);
+        smoothedSmile = overlayTarget.smileRect
+          ? lerpRect(smoothedSmile, overlayTarget.smileRect, 0.45)
+          : null;
+        smoothedProgress =
+          smoothedProgress + (overlayTarget.targetProgress - smoothedProgress) * 0.28;
+        if (overlayTarget.targetProgress === 0 && smoothedProgress < 0.01) {
+          smoothedProgress = 0;
+        }
+        drawOverlayNow(
+          smoothedFace,
+          smoothedSmile,
+          overlayTarget.isCentered,
+          overlayTarget.procW,
+          overlayTarget.procH,
+          overlayTarget.videoW,
+          overlayTarget.videoH,
+          smoothedProgress
+        );
+      }
+      overlayRafId = window.requestAnimationFrame(step);
+    };
+    overlayRafId = window.requestAnimationFrame(step);
+  }
+
+  function stopOverlayAnimLoop() {
+    if (overlayRafId !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(overlayRafId);
+    }
+    overlayRafId = null;
   }
 
   /* ------------------------------------------------------------------------
@@ -972,7 +1128,13 @@
         yunetDetector &&
         ferNet
     );
-    if (!cv || (!useAiEngine && (!faceClassifier || !smileClassifier))) return;
+    const useFastYunet = Boolean(
+      !useAiEngine &&
+        spec.useFastYunetHybrid !== false &&
+        yunetDetector &&
+        smileClassifier
+    );
+    if (!cv || (!useAiEngine && !useFastYunet && (!faceClassifier || !smileClassifier))) return;
 
     const videoW = videoEl.videoWidth;
     const videoH = videoEl.videoHeight;
@@ -1029,7 +1191,7 @@
     let smileFeedback = null;
 
     try {
-      if (useAiEngine) {
+      if (useAiEngine || useFastYunet) {
         ensureAiMats(cv, procW, procH);
         cv.cvtColor(srcMat, bgrMat, cv.COLOR_RGBA2BGR);
         yunetFacesMat = new cv.Mat();
@@ -1045,13 +1207,16 @@
         );
 
         if (!aiDet.faceRot) {
-          const remaining = CANDIDATE_ROTATIONS.filter((deg) => deg !== activeRotationDeg);
-          for (let r = 0; r < remaining.length; r += 1) {
+          workerNoFaceCounter += 1;
+          if (workerNoFaceCounter % 10 === 0) {
+            const remaining = CANDIDATE_ROTATIONS.filter((deg) => deg !== activeRotationDeg);
+            const probeDeg = remaining[altProbeIndex % remaining.length];
+            altProbeIndex += 1;
             const probe = detectLargestYunetFaceAtAngle(
               cv,
               yunetDetector,
               spec,
-              remaining[r],
+              probeDeg,
               procW,
               procH,
               yunetFacesMat
@@ -1059,9 +1224,11 @@
             if (probe.faceRot) {
               aiDet = probe;
               activeRotationDeg = probe.angleDeg;
-              break;
+              workerNoFaceCounter = 0;
             }
           }
+        } else {
+          workerNoFaceCounter = 0;
         }
 
         usedAngle = aiDet.angleDeg;
@@ -1071,6 +1238,85 @@
 
         if (!bestFaceRot || !aiDet.landmarksRot) {
           happyEma = 0;
+        } else if (useFastYunet) {
+          bestFace = unrotateRect(bestFaceRot, usedAngle, procW, procH);
+          facePositionStatus = evaluateFacePosition(bestFace, procW, procH, spec);
+          isFaceWellPositioned = facePositionStatus === 'Centered';
+
+          const pts = aiDet.landmarksRot;
+          const eyeD = Math.max(1, Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]));
+          const mouthW = Math.hypot(pts[3][0] - pts[4][0], pts[3][1] - pts[4][1]);
+          mouthWidthRatio = mouthW / Math.max(bestFaceRot.width, 1);
+          const mouthToEyeW = mouthW / eyeD;
+          const mouthMidY = (pts[3][1] + pts[4][1]) * 0.5;
+          const noseToMouth = (mouthMidY - pts[2][1]) / eyeD;
+
+          const padX = Math.max(5, Math.round(0.08 * bestFaceRot.width));
+          const padY = Math.max(4, Math.round(0.08 * bestFaceRot.height));
+          const mx0 = Math.min(pts[3][0], pts[4][0]);
+          const mx1 = Math.max(pts[3][0], pts[4][0]);
+          const my0 = Math.min(pts[3][1], pts[4][1]);
+          const my1 = Math.max(pts[3][1], pts[4][1]);
+          mouthRoi = unrotateRect(
+            {
+              x: Math.max(0, mx0 - padX),
+              y: Math.max(0, my0 - Math.floor(padY * 0.5)),
+              width: Math.max(10, mx1 - mx0 + padX * 2),
+              height: Math.max(8, my1 - my0 + Math.round(padY * 1.5)),
+            },
+            usedAngle,
+            procW,
+            procH
+          );
+
+          let haarHits = 0;
+          const rx = Math.max(0, Math.floor(bestFace.x));
+          const ry = Math.max(0, Math.floor(bestFace.y + bestFace.height * 0.48));
+          const rw = Math.min(procW - rx, Math.floor(bestFace.width));
+          const rh = Math.min(procH - ry, Math.floor(bestFace.height * 0.52));
+          if (rw >= 24 && rh >= 14) {
+            const canonW = 160;
+            const canonH = Math.max(14, Math.round(canonW * (rh / rw)));
+            ensureCanonMats(cv, canonW, canonH);
+            const roiView = grayMat.roi(new cv.Rect(rx, ry, rw, rh));
+            cv.resize(roiView, canonGrayMat, new cv.Size(canonW, canonH));
+            roiView.delete();
+            cv.equalizeHist(canonGrayMat, canonEqMat);
+            smilesVec = new cv.RectVector();
+            smileClassifier.detectMultiScale(
+              canonEqMat,
+              smilesVec,
+              spec.smile.scaleFactor,
+              spec.smile.minNeighbors,
+              0,
+              new cv.Size(28, 14),
+              new cv.Size(0, 0)
+            );
+            haarHits = smilesVec.size();
+          }
+
+          const minMouthFace = typeof spec.mouthWidthMin === 'number' ? spec.mouthWidthMin : 0.35;
+          const minMouthEye = typeof spec.mouthToEyeMin === 'number' ? spec.mouthToEyeMin : 0.82;
+          const maxNoseMouth = typeof spec.noseToMouthMax === 'number' ? spec.noseToMouthMax : 0.50;
+          const wideEnough = mouthWidthRatio >= minMouthFace && mouthToEyeW >= minMouthEye;
+          const liftedSmile = noseToMouth <= maxNoseMouth;
+          const strongClosedSmile =
+            mouthWidthRatio >= minMouthFace + 0.05 &&
+            mouthToEyeW >= minMouthEye + 0.04 &&
+            noseToMouth <= maxNoseMouth - 0.03;
+
+          rawSmileCount = 1;
+          if (!wideEnough) {
+            smileFeedback = 'Smile wider';
+          } else if (!liftedSmile) {
+            smileFeedback = 'Mouth open — smile naturally';
+          } else if (haarHits > 0 || strongClosedSmile) {
+            validSmileCount = Math.max(1, haarHits);
+            bestSmile = mouthRoi;
+            smileFeedback = 'Smile confirmed — hold';
+          } else {
+            smileFeedback = 'Smile a bit more';
+          }
         } else {
           bestFace = unrotateRect(bestFaceRot, usedAngle, procW, procH);
           facePositionStatus = evaluateFacePosition(bestFace, procW, procH, spec);
@@ -1380,8 +1626,199 @@
       happyEma,
       mouthWidthRatio,
       smileFeedback,
-      engine: useAiEngine ? 'yunet+fer' : 'haar',
+      engine: useAiEngine ? 'yunet+fer' : useFastYunet ? 'yunet+haar' : 'haar',
     });
+  }
+
+  function handleFerMessage(event) {
+    const data = event.data;
+    if (!data) return;
+    if (data.type === 'fer-error') {
+      ferBusy = false;
+      return;
+    }
+    if (data.type !== 'fer-result') return;
+    ferBusy = false;
+    ferDecision = {
+      genuine: Boolean(data.genuine),
+      feedback: data.feedback || null,
+      happyProb: data.happyProb ?? null,
+      surprisedProb: data.surprisedProb ?? null,
+      happyEma: data.happyEma ?? 0,
+      updatedAt: Date.now(),
+    };
+  }
+
+  function resetFerState() {
+    ferDecision = { genuine: false, feedback: null, happyProb: null, surprisedProb: null, happyEma: 0, updatedAt: 0 };
+    if (attachedFerWorker) {
+      attachedFerWorker.postMessage({ type: 'reset' });
+    }
+  }
+
+  function handleWorkerMessage(event) {
+    const data = event.data;
+    if (!data) return;
+    if (data.type === 'frame-error') {
+      workerBusy = false;
+      return;
+    }
+    if (data.type !== 'frame-result') return;
+    workerBusy = false;
+    if (!isRunning) return;
+
+    const spec = getSpec();
+    const now = Date.now();
+    const elapsedDtMs = lastTickTimeMs > 0
+      ? Math.min(Math.max(now - lastTickTimeMs, 0), 300)
+      : spec.detectionIntervalMs;
+    lastTickTimeMs = now;
+
+    const minMouthWidth = typeof spec.mouthWidthMin === 'number' ? spec.mouthWidthMin : 0.26;
+    const ferWorker = window.SmileCaptureCascades?.getFerWorker?.();
+    const hasWideMouth = Boolean(data.bestFace && (data.mouthWidthRatio || 0) >= minMouthWidth);
+
+    if (!data.bestFace || !data.isFaceWellPositioned || !hasWideMouth) {
+      ferDecision = {
+        genuine: false,
+        feedback: data.bestFace && !hasWideMouth ? 'Smile wider' : null,
+        happyProb: null,
+        surprisedProb: null,
+        happyEma: 0,
+        updatedAt: now,
+      };
+      if (attachedFerWorker) {
+        attachedFerWorker.postMessage({ type: 'reset' });
+      }
+    } else if (
+      ferWorker &&
+      data.landmarksProc &&
+      lastProcData &&
+      (!ferBusy || now - ferBusySinceMs > 4000)
+    ) {
+      const ferCopy = new Uint8ClampedArray(lastProcData);
+      ferBusy = true;
+      ferBusySinceMs = now;
+      ferWorker.postMessage(
+        {
+          type: 'classify',
+          buffer: ferCopy.buffer,
+          width: lastProcW,
+          height: lastProcH,
+          landmarks: data.landmarksProc,
+          mouthWidthRatio: data.mouthWidthRatio,
+          spec: {
+            minHappyProb: spec.minHappyProb,
+            maxSurprisedProb: spec.maxSurprisedProb,
+            mouthWidthMin: spec.mouthWidthMin,
+            emaAlpha: spec.emaAlpha,
+          },
+        },
+        [ferCopy.buffer]
+      );
+    }
+
+    const ferFresh = now - ferDecision.updatedAt <= 2200;
+    const smileActive = Boolean(data.bestFace && data.isFaceWellPositioned && ferFresh && ferDecision.genuine);
+    const activeSmileRect = smileActive ? data.mouthRoi : null;
+
+    const nextState = updateTemporalStability(
+      Boolean(data.isFaceWellPositioned),
+      smileActive,
+      spec,
+      elapsedDtMs
+    );
+
+    renderDetections(
+      data.bestFace,
+      activeSmileRect,
+      Boolean(data.isFaceWellPositioned),
+      data.procW,
+      data.procH,
+      data.videoW,
+      data.videoH
+    );
+
+    emitStateUpdate(nextState, {
+      lightingStatus: data.lightingStatus || 'good',
+      meanBrightness: data.meanBrightness ?? null,
+      faceDetected: Boolean(data.bestFace),
+      isFaceWellPositioned: Boolean(data.isFaceWellPositioned),
+      facePositionStatus: data.facePositionStatus || 'None',
+      faceRect: data.bestFace,
+      approxFaceWidthVideoPx: data.bestFace
+        ? Math.round(data.bestFace.width * (data.videoW / data.procW))
+        : 0,
+      mouthRoi: data.mouthRoi || null,
+      canonRoi: null,
+      smileRect: activeSmileRect,
+      smileActiveInFrame: smileActive,
+      rawSmileCount: data.bestFace ? 1 : 0,
+      validSmileCount: smileActive ? 1 : 0,
+      happyProb: ferDecision.happyProb,
+      surprisedProb: ferDecision.surprisedProb,
+      happyEma: ferDecision.happyEma,
+      mouthWidthRatio: data.mouthWidthRatio ?? null,
+      smileFeedback: smileActive ? 'Smile confirmed — hold' : ferDecision.feedback,
+      engine: ferWorker ? 'parallel-yunet+fer' : data.engine || 'worker-yunet',
+    });
+  }
+
+  function dispatchWorkerFrame() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (workerBusy && Date.now() - workerBusySinceMs < 3000) return;
+    const cascades = window.SmileCaptureCascades;
+    const worker = cascades?.getWorker?.();
+    if (!worker || !cascades.areClassifiersReady()) return;
+    if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth === 0 || videoEl.videoHeight === 0) {
+      return;
+    }
+
+    const spec = getSpec();
+    const videoW = videoEl.videoWidth;
+    const videoH = videoEl.videoHeight;
+    const procW = Math.min(spec.frameResize, videoW);
+    const procH = Math.max(1, Math.round(videoH * (procW / videoW)));
+
+    if (processCanvas.width !== procW || processCanvas.height !== procH) {
+      processCanvas.width = procW;
+      processCanvas.height = procH;
+    }
+
+    processCtx.drawImage(videoEl, 0, 0, procW, procH);
+    const imageData = processCtx.getImageData(0, 0, procW, procH);
+
+    // Keep lightweight copy for async FER worker before transferring tracker buffer
+    if (!lastProcData || lastProcData.length !== imageData.data.length) {
+      lastProcData = new Uint8ClampedArray(imageData.data.length);
+    }
+    lastProcData.set(imageData.data);
+    lastProcW = procW;
+    lastProcH = procH;
+
+    const buffer = imageData.data.buffer;
+
+    workerBusy = true;
+    workerBusySinceMs = Date.now();
+    worker.postMessage(
+      {
+        type: 'frame',
+        buffer,
+        width: procW,
+        height: procH,
+        videoW,
+        videoH,
+        spec: {
+          lowLightThreshold: spec.lowLightThreshold,
+          highLightThreshold: spec.highLightThreshold,
+          faceCenterToleranceX: spec.faceCenterToleranceX,
+          faceCenterToleranceY: spec.faceCenterToleranceY,
+          minCenteredFaceSize: spec.minCenteredFaceSize,
+          yunetScoreThreshold: spec.yunetScoreThreshold,
+        },
+      },
+      [buffer]
+    );
   }
 
   function scheduleNextTick(token) {
@@ -1391,7 +1828,11 @@
     loopTimerId = window.setTimeout(() => {
       if (!isRunning || token !== loopToken) return;
       try {
-        processFrame();
+        if (window.SmileCaptureCascades?.isWorkerMode?.()) {
+          dispatchWorkerFrame();
+        } else {
+          processFrame();
+        }
       } catch (err) {
         console.warn('Detection frame skipped:', err);
       }
@@ -1421,7 +1862,30 @@
     if (!videoEl) return;
 
     isRunning = true;
+    workerBusy = false;
+    ferBusy = false;
+    workerNoFaceCounter = 0;
     const token = ++loopToken;
+
+    const worker = window.SmileCaptureCascades?.getWorker?.();
+    if (worker && attachedWorker !== worker) {
+      if (attachedWorker) {
+        attachedWorker.removeEventListener('message', handleWorkerMessage);
+      }
+      worker.addEventListener('message', handleWorkerMessage);
+      attachedWorker = worker;
+    }
+
+    const ferWorker = window.SmileCaptureCascades?.getFerWorker?.();
+    if (ferWorker && attachedFerWorker !== ferWorker) {
+      if (attachedFerWorker) {
+        attachedFerWorker.removeEventListener('message', handleFerMessage);
+      }
+      ferWorker.addEventListener('message', handleFerMessage);
+      attachedFerWorker = ferWorker;
+    }
+
+    resetFerState();
     smileFrameCount = 0;
     smileHoldElapsedMs = 0;
     happyEma = 0;
@@ -1433,12 +1897,26 @@
     lastTickTimeMs = 0;
     isSmileLocked = false;
     emitStateUpdate(DETECTION_STATES.CAMERA_READY);
+    startOverlayAnimLoop();
     scheduleNextTick(token);
   }
 
   function stopDetection() {
     isRunning = false;
+    workerBusy = false;
+    ferBusy = false;
+    workerNoFaceCounter = 0;
     loopToken += 1;
+    stopOverlayAnimLoop();
+
+    if (attachedWorker) {
+      attachedWorker.removeEventListener('message', handleWorkerMessage);
+      attachedWorker = null;
+    }
+    if (attachedFerWorker) {
+      attachedFerWorker.removeEventListener('message', handleFerMessage);
+      attachedFerWorker = null;
+    }
 
     if (loopTimerId !== null) {
       window.clearTimeout(loopTimerId);
@@ -1470,6 +1948,7 @@
       consecutiveFaceMisses = 0;
       consecutiveSmileMisses = 0;
       isSmileLocked = false;
+      resetFerState();
     }
   }
 
@@ -1501,6 +1980,7 @@
       updateTemporalStability: (hasCenteredFace, hasSmile, elapsedDtMs) =>
         updateTemporalStability(hasCenteredFace, hasSmile, getSpec(), elapsedDtMs),
       mapRectToOverlay,
+      renderDetections,
       getRotatedDimensions,
       unrotateRect,
       rotateGray8UC1,
@@ -1524,6 +2004,7 @@
         altProbeIndex = 0;
         activeRotationDeg = 0;
         isSmileLocked = false;
+        resetFerState();
       },
     },
   };

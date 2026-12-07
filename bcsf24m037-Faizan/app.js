@@ -4,7 +4,7 @@
    thresholds. Sync this block when spec_sheet_vFinal.md is finalized.
    ========================================================================== */
 window.SPEC_SHEET = {
-  frameResize: 480,
+  frameResize: 256,
   histogramEqualization: true,
   lowLightThreshold: 45,
   highLightThreshold: 220,
@@ -12,12 +12,12 @@ window.SPEC_SHEET = {
   face: {
     scaleFactor: 1.10,
     minNeighbors: 4,
-    minSize: 48,
+    minSize: 36,
   },
 
   faceCenterToleranceX: 0.35,
   faceCenterToleranceY: 0.35,
-  minCenteredFaceSize: 48,
+  minCenteredFaceSize: 36,
 
   smile: {
     scaleFactor: 1.25,
@@ -26,9 +26,11 @@ window.SPEC_SHEET = {
     minHeight: 14,
   },
 
-  // YuNet face detection + MobileFaceNet facial expression recognition
+  // Parallel Web Workers: 256px YuNet tracker + asynchronous MobileFaceNet FER
+  useWorker: true,
+  useFastYunetHybrid: false,
   useAiExpressionModel: true,
-  yunetScoreThreshold: 0.75,
+  yunetScoreThreshold: 0.72,
   yunetNmsThreshold: 0.30,
   yunetTopK: 5000,
   minHappyProb: 0.58,
@@ -38,12 +40,12 @@ window.SPEC_SHEET = {
 
   smileRoiCanonicalWidth: 240,
   smileRoiLocalEqualize: true,
-  smileHoldMs: 0,
-  smileHoldDecayMs: 80,
+  smileHoldMs: 900,
+  smileHoldDecayMs: 120,
   consecutiveSmileFrames: 6,
   frameDecay: 1,
   captureCooldown: 3000,
-  detectionIntervalMs: 120,
+  detectionIntervalMs: 45,
   SAVE_MIRRORED: false,
 };
 

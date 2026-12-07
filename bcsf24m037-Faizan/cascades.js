@@ -41,16 +41,28 @@
   let smileClassifier = null;
   let yunetDetector = null;
   let ferNet = null;
+  let workerInstance = null;
+  let ferWorkerInstance = null;
+  let workerMode = false;
 
   let openCVPromise = null;
   let initAllPromise = null;
   let initialized = false;
   let aiInitialized = false;
 
+  function isWorkerSupported() {
+    const spec = window.SPEC_SHEET || {};
+    if (spec.useWorker === false) return false;
+    if (typeof Worker !== 'function') return false;
+    if (typeof window !== 'undefined' && window.location?.protocol === 'file:') return false;
+    return true;
+  }
+
   /**
    * Returns true once OpenCV.js runtime and core constructors are available.
    */
   function isOpenCVReady() {
+    if (workerMode && workerInstance) return true;
     return Boolean(
       cvInstance &&
         typeof cvInstance.Mat === 'function' &&
@@ -60,9 +72,10 @@
   }
 
   /**
-   * Returns true only when both face and smile classifiers are loaded and non-empty.
+   * Returns true when detection engine (worker or main-thread classifiers) is ready.
    */
   function areClassifiersReady() {
+    if (workerMode && workerInstance && initialized) return true;
     return Boolean(
       initialized &&
         isOpenCVReady() &&
@@ -74,14 +87,18 @@
   }
 
   /**
-   * Returns true when both YuNet face detector and MobileFaceNet expression net are loaded.
+   * Returns true when AI detection models (YuNet, plus MobileFaceNet if enabled) are loaded.
    */
   function areAiModelsReady() {
+    if (workerMode && workerInstance) {
+      return Boolean(aiInitialized);
+    }
+    const needFer = Boolean(window.SPEC_SHEET?.useAiExpressionModel);
     return Boolean(
       aiInitialized &&
         isOpenCVReady() &&
         yunetDetector &&
-        ferNet
+        (!needFer || ferNet)
     );
   }
 
@@ -325,14 +342,18 @@
     }
 
     const spec = window.SPEC_SHEET || {};
-    const scoreThresh = typeof spec.yunetScoreThreshold === 'number' ? spec.yunetScoreThreshold : 0.75;
+    const scoreThresh = typeof spec.yunetScoreThreshold === 'number' ? spec.yunetScoreThreshold : 0.72;
     const nmsThresh = typeof spec.yunetNmsThreshold === 'number' ? spec.yunetNmsThreshold : 0.30;
     const topK = typeof spec.yunetTopK === 'number' ? spec.yunetTopK : 5000;
+    const loadFer = Boolean(spec.useAiExpressionModel);
 
-    await Promise.all([
+    const loads = [
       loadBinaryIntoVirtualFS(cvInstance, AI_MODEL_PATHS.yunet.virtualFile, AI_MODEL_PATHS.yunet.url),
-      loadBinaryIntoVirtualFS(cvInstance, AI_MODEL_PATHS.fer.virtualFile, AI_MODEL_PATHS.fer.url),
-    ]);
+    ];
+    if (loadFer) {
+      loads.push(loadBinaryIntoVirtualFS(cvInstance, AI_MODEL_PATHS.fer.virtualFile, AI_MODEL_PATHS.fer.url));
+    }
+    await Promise.all(loads);
 
     if (yunetDetector) {
       yunetDetector.delete();
@@ -343,25 +364,152 @@
       ferNet = null;
     }
 
-    yunetDetector = new cvInstance.FaceDetectorYN(
-      `/${AI_MODEL_PATHS.yunet.virtualFile}`,
-      '',
-      new cvInstance.Size(320, 320),
-      scoreThresh,
-      nmsThresh,
-      topK
-    );
-
-    ferNet = cvInstance.readNetFromONNX(`/${AI_MODEL_PATHS.fer.virtualFile}`);
-    if (typeof ferNet.setPreferableBackend === 'function' && typeof cvInstance.DNN_BACKEND_OPENCV === 'number') {
-      ferNet.setPreferableBackend(cvInstance.DNN_BACKEND_OPENCV);
-    }
-    if (typeof ferNet.setPreferableTarget === 'function' && typeof cvInstance.DNN_TARGET_CPU === 'number') {
-      ferNet.setPreferableTarget(cvInstance.DNN_TARGET_CPU);
+    if (typeof cvInstance.FaceDetectorYN === 'function') {
+      yunetDetector = new cvInstance.FaceDetectorYN(
+        `/${AI_MODEL_PATHS.yunet.virtualFile}`,
+        '',
+        new cvInstance.Size(288, 288),
+        scoreThresh,
+        nmsThresh,
+        topK
+      );
     }
 
-    aiInitialized = true;
+    if (loadFer && typeof cvInstance.readNetFromONNX === 'function') {
+      ferNet = cvInstance.readNetFromONNX(`/${AI_MODEL_PATHS.fer.virtualFile}`);
+      if (typeof ferNet.setPreferableBackend === 'function' && typeof cvInstance.DNN_BACKEND_OPENCV === 'number') {
+        ferNet.setPreferableBackend(cvInstance.DNN_BACKEND_OPENCV);
+      }
+      if (typeof ferNet.setPreferableTarget === 'function' && typeof cvInstance.DNN_TARGET_CPU === 'number') {
+        ferNet.setPreferableTarget(cvInstance.DNN_TARGET_CPU);
+      }
+    }
+
+    aiInitialized = Boolean(yunetDetector);
     return { yunetDetector, ferNet };
+  }
+
+  function initializeFerWorker() {
+    return new Promise((resolve) => {
+      let ferWorker;
+      try {
+        ferWorker = new Worker('fer-worker.js');
+      } catch (err) {
+        console.warn('FER worker unavailable:', err);
+        resolve(null);
+        return;
+      }
+
+      const timeoutId = window.setTimeout(() => {
+        ferWorker.terminate();
+        resolve(null);
+      }, 30000);
+
+      const onMsg = (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'fer-init-status') return;
+        window.clearTimeout(timeoutId);
+        ferWorker.removeEventListener('message', onMsg);
+        ferWorker.removeEventListener('error', onErr);
+        if (msg.ready) {
+          ferWorkerInstance = ferWorker;
+          resolve(ferWorker);
+        } else {
+          ferWorker.terminate();
+          resolve(null);
+        }
+      };
+
+      const onErr = () => {
+        window.clearTimeout(timeoutId);
+        ferWorker.removeEventListener('message', onMsg);
+        ferWorker.removeEventListener('error', onErr);
+        ferWorker.terminate();
+        resolve(null);
+      };
+
+      ferWorker.addEventListener('message', onMsg);
+      ferWorker.addEventListener('error', onErr);
+      ferWorker.postMessage({ type: 'init' });
+    });
+  }
+
+  function initializeViaWorker(notify) {
+    const trackerPromise = new Promise((resolve, reject) => {
+      let worker;
+      try {
+        worker = new Worker('detection-worker.js');
+      } catch (err) {
+        reject(err);
+        return;
+      }
+
+      const timeoutId = window.setTimeout(() => {
+        worker.terminate();
+        reject(new Error('Background OpenCV worker timed out.'));
+      }, 30000);
+
+      const handleMessage = (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'init-status') return;
+        const payload = msg.payload || {};
+
+        if (payload.step === 'ready') {
+          window.clearTimeout(timeoutId);
+          worker.removeEventListener('message', handleMessage);
+          worker.removeEventListener('error', handleError);
+          workerInstance = worker;
+          workerMode = true;
+          initialized = true;
+          aiInitialized = Boolean(payload.aiReady);
+          resolve(workerInstance);
+        } else if (payload.step === 'failed') {
+          window.clearTimeout(timeoutId);
+          worker.removeEventListener('message', handleMessage);
+          worker.removeEventListener('error', handleError);
+          worker.terminate();
+          reject(new Error(payload.detail || 'Worker initialization failed.'));
+        } else {
+          notify(payload);
+        }
+      };
+
+      const handleError = (err) => {
+        window.clearTimeout(timeoutId);
+        worker.removeEventListener('message', handleMessage);
+        worker.removeEventListener('error', handleError);
+        worker.terminate();
+        reject(new Error(err?.message || 'Background detection worker error.'));
+      };
+
+      worker.addEventListener('message', handleMessage);
+      worker.addEventListener('error', handleError);
+
+      const spec = window.SPEC_SHEET || {};
+      worker.postMessage({
+        type: 'init',
+        spec: {
+          yunetScoreThreshold: spec.yunetScoreThreshold ?? 0.72,
+          yunetNmsThreshold: spec.yunetNmsThreshold ?? 0.30,
+          yunetTopK: spec.yunetTopK ?? 5000,
+        },
+      });
+    });
+
+    // Launch tracker and MobileFaceNet expression worker in parallel
+    const ferPromise = initializeFerWorker();
+    return Promise.all([trackerPromise, ferPromise]).then(([tracker, fer]) => {
+      notify({
+        step: 'ready',
+        message: fer ? 'AI smile detector ready.' : 'Face tracker ready.',
+        opencvReady: true,
+        faceReady: true,
+        smileReady: Boolean(fer),
+        aiReady: true,
+        progress: 100,
+      });
+      return { worker: tracker, ferWorker: fer };
+    });
   }
 
   /**
@@ -397,6 +545,16 @@
       let opencvReady = false;
       let faceReady = false;
       let smileReady = false;
+
+      if (isWorkerSupported()) {
+        try {
+          return await initializeViaWorker(notify);
+        } catch (workerErr) {
+          console.warn('Detection worker unavailable; falling back to main-thread OpenCV:', workerErr);
+          workerMode = false;
+          workerInstance = null;
+        }
+      }
 
       try {
         notify({
@@ -510,10 +668,31 @@
     };
   }
 
+  function getWorker() {
+    return workerMode ? workerInstance : null;
+  }
+
+  function getFerWorker() {
+    return workerMode ? ferWorkerInstance : null;
+  }
+
+  function isWorkerMode() {
+    return Boolean(workerMode && workerInstance);
+  }
+
   /**
    * Properly deletes WASM CascadeClassifier and DNN objects to free memory.
    */
   function dispose() {
+    if (workerInstance) {
+      workerInstance.terminate();
+      workerInstance = null;
+    }
+    if (ferWorkerInstance) {
+      ferWorkerInstance.terminate();
+      ferWorkerInstance = null;
+    }
+    workerMode = false;
     if (faceClassifier) {
       faceClassifier.delete();
       faceClassifier = null;
@@ -549,6 +728,9 @@
     areAiModelsReady,
     getCV,
     getClassifiers,
+    getWorker,
+    getFerWorker,
+    isWorkerMode,
     dispose,
   };
 })();
