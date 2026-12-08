@@ -326,6 +326,8 @@ function processTrackerFrame(msg) {
   let isFaceWellPositioned = false;
   let facePositionStatus = 'None';
   let mouthWidthRatio = null;
+  let mouthToEyeW = null;
+  let noseToMouth = null;
 
   try {
     facesMat = new cv.Mat();
@@ -354,11 +356,16 @@ function processTrackerFrame(msg) {
       isFaceWellPositioned = facePositionStatus === 'Centered';
 
       const pts = det.landmarksRot;
+      const eyeD = Math.max(1, Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]));
       const mouthR = pts[3];
       const mouthL = pts[4];
       const fw = Math.max(1, det.faceRot.width);
       const fh = Math.max(1, det.faceRot.height);
-      mouthWidthRatio = Math.hypot(mouthR[0] - mouthL[0], mouthR[1] - mouthL[1]) / fw;
+      const mouthW = Math.hypot(mouthR[0] - mouthL[0], mouthR[1] - mouthL[1]);
+      mouthWidthRatio = mouthW / fw;
+      mouthToEyeW = mouthW / eyeD;
+      const mouthMidY = (mouthR[1] + mouthL[1]) * 0.5;
+      noseToMouth = (mouthMidY - pts[2][1]) / eyeD;
 
       const padX = Math.max(5, Math.round(0.08 * fw));
       const padY = Math.max(4, Math.round(0.08 * fh));
@@ -394,6 +401,8 @@ function processTrackerFrame(msg) {
     mouthRoi,
     landmarksProc,
     mouthWidthRatio,
+    mouthToEyeW,
+    noseToMouth,
     isFaceWellPositioned,
     facePositionStatus,
     lightingStatus,

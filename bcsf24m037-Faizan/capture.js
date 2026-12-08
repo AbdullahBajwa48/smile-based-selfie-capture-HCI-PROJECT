@@ -1,14 +1,16 @@
 /**
- * Smile Capture — Photo Capture, Auto-Smile Trigger, Web Audio Shutter & Gallery
+ * Smile Detection — Capture, Smile Score Metadata, Gallery Grid & Photo Viewer
  *
- * Reads captureCooldown and SAVE_MIRRORED lazily from window.SPEC_SHEET (app.js).
  * Captures clean photos directly from the hidden raw <video> source (no UI overlays),
- * plays a Web Audio synthesized shutter click alongside the flash, and manages the
- * session gallery (newest-first, Retake, two-step Delete + Undo, PNG Download).
+ * plays a synthesized Web Audio shutter sound alongside the flash, stores per-photo
+ * smileScore and isFavorite metadata, renders the 3-column paginated Gallery grid with
+ * top-left heart badges on favourites, and manages the Fullscreen Photo Viewer modal.
  */
 
 (() => {
   'use strict';
+
+  const ITEMS_PER_PAGE = 9;
 
   /* ------------------------------------------------------------------------
      1. STATE & ELEMENT REFERENCES
@@ -21,6 +23,9 @@
   let gallerySectionEl = null;
   let galleryStripEl = null;
   let galleryCountEl = null;
+  let gallerySearchInputEl = null;
+  let galleryFilterSelectEl = null;
+  let galleryPaginationEl = null;
   let downloadBtn = null;
   let deleteSelectedBtn = null;
   let deleteSelectedLabelEl = null;
@@ -33,8 +38,31 @@
   let retakeBtn = null;
   let viewGalleryBtn = null;
 
+  // Page 3 Result Elements
+  let resultPhotoImgEl = null;
+  let resultScoreValueEl = null;
+  let resultTitleEl = null;
+  let resultSubtitleEl = null;
+  let resultFavoriteBtn = null;
+  let resultDeleteBtn = null;
+  let resultDeleteLabelEl = null;
+
+  // Page 5 Fullscreen Viewer Elements
+  let viewerModalEl = null;
+  let viewerCounterEl = null;
+  let viewerImgEl = null;
+  let viewerPrevBtn = null;
+  let viewerNextBtn = null;
+  let viewerFavBtn = null;
+  let viewerFavLabelEl = null;
+  let viewerDeleteBtn = null;
+  let viewerDeleteLabelEl = null;
+  let viewerFullscreenBtn = null;
+
   let isCameraLiveFn = () => false;
+  let isCameraViewActiveFn = () => true;
   let isMirroredFn = () => true;
+  let getLatestSmileScoreFn = () => 0;
   let startCameraFn = null;
   let onCaptureFeedbackFn = null;
   let onAutoModeChangeFn = null;
@@ -51,6 +79,11 @@
   let captures = [];
   let selectedId = null;
   let isViewingSelectedPhoto = false;
+  let isViewerOpen = false;
+  let isViewerShortscreen = false;
+  let searchQuery = '';
+  let filterMode = 'all';
+  let currentPage = 1;
   let lastDeleted = null; // { item, index, previousSelectedId }
   let pendingDeleteId = null;
   let pendingDeleteTimerId = null;
@@ -93,10 +126,6 @@
      3. WEB AUDIO API SHUTTER SOUND
      ------------------------------------------------------------------------ */
 
-  /**
-   * Lazily initializes and resumes AudioContext on the first user gesture so
-   * browsers allow shutter audio playback without blocking.
-   */
   function unlockAudio() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
@@ -110,10 +139,6 @@
     return audioCtx;
   }
 
-  /**
-   * Synthesizes a crisp mechanical shutter click using a brief filtered noise
-   * burst plus a short high-to-low click transient (100% offline).
-   */
   function playShutterSound() {
     if (isMuted) return;
 
@@ -123,7 +148,6 @@
     try {
       const now = ctx.currentTime;
 
-      // Short mechanical click transient
       const osc = ctx.createOscillator();
       const oscGain = ctx.createGain();
       osc.type = 'triangle';
@@ -136,7 +160,6 @@
       osc.start(now);
       osc.stop(now + 0.038);
 
-      // Subtle shutter curtain noise burst
       const duration = 0.045;
       const sampleCount = Math.floor(ctx.sampleRate * duration);
       const noiseBuffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
@@ -209,47 +232,115 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. LARGE PREVIEW & GALLERY RENDERING
+     5. FILTERING, RESULT PAGE, GALLERY GRID & PHOTO VIEWER RENDERING
      ------------------------------------------------------------------------ */
 
   function getSelectedCapture() {
     return captures.find((item) => item.id === selectedId) || null;
   }
 
-  function updateLargePreview() {
-    if (!previewEl || !capturedPreviewImgEl) return;
+  function getFilteredCaptures() {
+    const q = searchQuery.trim().toLowerCase();
+    return captures.filter((item) => {
+      if (filterMode === 'favorites' && !item.isFavorite) return false;
+      if (filterMode === 'auto' && item.source !== 'auto') return false;
+      if (filterMode === 'manual' && item.source !== 'manual') return false;
+      if (!q) return true;
+      const haystack = `${item.timeLabel} ${item.source} ${item.smileScore}% ${item.isFavorite ? 'favourite favorite liked' : ''}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }
 
+  function updateResultPage() {
     const selected = getSelectedCapture();
-    const selectedIndex = selected ? captures.findIndex((item) => item.id === selected.id) : -1;
+    if (!selected) return;
 
-    if (isViewingSelectedPhoto && selected && selectedIndex >= 0) {
-      capturedPreviewImgEl.src = selected.objectUrl;
-      capturedPreviewImgEl.alt = `Captured selfie ${selectedIndex + 1} of ${captures.length} from ${selected.timeLabel}`;
-      capturedPreviewImgEl.hidden = false;
-      previewEl.classList.add('is-viewing-photo');
-      if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = false;
-      if (savedPhotoLabelEl) {
-        savedPhotoLabelEl.textContent = `Photo ${selectedIndex + 1} of ${captures.length} · ${selected.timeLabel}`;
-      }
-      if (photoNavControlsEl) photoNavControlsEl.hidden = false;
-      if (prevPhotoBtn) {
-        const atStart = selectedIndex <= 0;
-        prevPhotoBtn.disabled = atStart;
-        prevPhotoBtn.title = atStart ? 'First captured photo' : 'Previous photo (Left Arrow)';
-      }
-      if (nextPhotoBtn) {
-        const atEnd = selectedIndex >= captures.length - 1;
-        nextPhotoBtn.disabled = atEnd;
-        nextPhotoBtn.title = atEnd ? 'Last captured photo' : 'Next photo (Right Arrow)';
-      }
-    } else {
-      isViewingSelectedPhoto = false;
-      capturedPreviewImgEl.hidden = true;
-      capturedPreviewImgEl.removeAttribute('src');
-      previewEl.classList.remove('is-viewing-photo');
-      if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = true;
-      if (photoNavControlsEl) photoNavControlsEl.hidden = true;
+    if (resultPhotoImgEl) {
+      resultPhotoImgEl.src = selected.objectUrl;
+      resultPhotoImgEl.alt = `Captured selfie from ${selected.timeLabel} with ${selected.smileScore}% smile score`;
     }
+    if (resultScoreValueEl) {
+      resultScoreValueEl.textContent = `${selected.smileScore}%`;
+    }
+    const isHappy = selected.smileScore >= 50 || selected.source === 'auto';
+    if (resultTitleEl) {
+      resultTitleEl.textContent = isHappy ? 'Smile Detected Successfully!' : 'Photo Captured!';
+    }
+    if (resultSubtitleEl) {
+      resultSubtitleEl.textContent = isHappy
+        ? `This photo has a happy smile (${selected.smileScore}% score).`
+        : `Captured at ${selected.timeLabel} · Smile score ${selected.smileScore}%.`;
+    }
+    if (resultFavoriteBtn) {
+      const fav = Boolean(selected.isFavorite);
+      resultFavoriteBtn.setAttribute('aria-pressed', String(fav));
+      const glyphEl = resultFavoriteBtn.querySelector('.heart-glyph');
+      if (glyphEl) glyphEl.textContent = fav ? '♥' : '♡';
+    }
+    if (resultDeleteBtn) {
+      const isArmed = pendingDeleteId === selected.id;
+      resultDeleteBtn.classList.toggle('action-btn--danger-armed', isArmed);
+      if (resultDeleteLabelEl) {
+        resultDeleteLabelEl.textContent = isArmed ? 'Confirm?' : 'Delete';
+      }
+    }
+  }
+
+  function updatePhotoViewer() {
+    if (!viewerModalEl) return;
+
+    const list = getFilteredCaptures();
+    const activeList = list.length > 0 ? list : captures;
+    const selected = getSelectedCapture();
+    const selectedIndex = selected ? activeList.findIndex((item) => item.id === selected.id) : -1;
+
+    if (!isViewerOpen || !selected || selectedIndex < 0) {
+      viewerModalEl.hidden = true;
+      return;
+    }
+
+    viewerModalEl.hidden = false;
+    viewerModalEl.classList.toggle('is-shortscreen', isViewerShortscreen);
+
+    if (viewerCounterEl) {
+      viewerCounterEl.textContent = `${selectedIndex + 1} / ${activeList.length}`;
+    }
+    if (viewerImgEl) {
+      viewerImgEl.src = selected.objectUrl;
+      viewerImgEl.alt = `Captured selfie ${selectedIndex + 1} of ${activeList.length} from ${selected.timeLabel}`;
+    }
+    if (viewerPrevBtn) {
+      viewerPrevBtn.disabled = selectedIndex <= 0;
+    }
+    if (viewerNextBtn) {
+      viewerNextBtn.disabled = selectedIndex >= activeList.length - 1;
+    }
+    if (viewerFavBtn) {
+      const fav = Boolean(selected.isFavorite);
+      viewerFavBtn.setAttribute('aria-pressed', String(fav));
+      const glyph = viewerFavBtn.querySelector('.viewer-bar-glyph');
+      if (glyph) glyph.textContent = fav ? '♥' : '♡';
+      if (viewerFavLabelEl) viewerFavLabelEl.textContent = fav ? 'Liked' : 'Like';
+    }
+    if (viewerDeleteBtn) {
+      const isArmed = pendingDeleteId === selected.id;
+      viewerDeleteBtn.classList.toggle('action-btn--danger-armed', isArmed);
+      if (viewerDeleteLabelEl) {
+        viewerDeleteLabelEl.textContent = isArmed ? 'Confirm?' : 'Delete';
+      }
+    }
+  }
+
+  function updateLargePreview() {
+    updateResultPage();
+    updatePhotoViewer();
+
+    if (!previewEl || !capturedPreviewImgEl) return;
+    capturedPreviewImgEl.hidden = true;
+    capturedPreviewImgEl.removeAttribute('src');
+    previewEl.classList.remove('is-viewing-photo');
+    if (savedPhotoBannerEl) savedPhotoBannerEl.hidden = true;
+    if (photoNavControlsEl) photoNavControlsEl.hidden = true;
   }
 
   function updateActionButtons() {
@@ -268,14 +359,6 @@
       const isArmed = Boolean(selected && pendingDeleteId === selected.id);
       deleteSelectedBtn.disabled = !selected;
       deleteSelectedBtn.classList.toggle('action-btn--danger-armed', isArmed);
-      deleteSelectedBtn.setAttribute(
-        'aria-label',
-        !selected
-          ? 'Delete selected photo'
-          : isArmed
-            ? `Confirm delete selected photo from ${selected.timeLabel}`
-            : `Delete selected photo from ${selected.timeLabel}`
-      );
       if (deleteSelectedLabelEl) {
         deleteSelectedLabelEl.textContent = isArmed ? 'Confirm Delete' : 'Delete';
       }
@@ -292,25 +375,95 @@
     }
   }
 
+  function renderPagination(totalPages) {
+    if (!galleryPaginationEl) return;
+    galleryPaginationEl.innerHTML = '';
+
+    if (totalPages <= 1) {
+      galleryPaginationEl.hidden = true;
+      return;
+    }
+
+    galleryPaginationEl.hidden = false;
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'page-btn';
+    prevBtn.textContent = '‹';
+    prevBtn.disabled = currentPage <= 1;
+    prevBtn.setAttribute('aria-label', 'Previous gallery page');
+    prevBtn.addEventListener('click', () => {
+      if (currentPage > 1) {
+        currentPage -= 1;
+        renderGallery();
+      }
+    });
+    galleryPaginationEl.appendChild(prevBtn);
+
+    for (let p = 1; p <= totalPages; p += 1) {
+      const numBtn = document.createElement('button');
+      numBtn.type = 'button';
+      numBtn.className = `page-btn${p === currentPage ? ' page-btn--active' : ''}`;
+      numBtn.textContent = String(p);
+      numBtn.setAttribute('aria-current', p === currentPage ? 'page' : 'false');
+      numBtn.addEventListener('click', () => {
+        currentPage = p;
+        renderGallery();
+      });
+      galleryPaginationEl.appendChild(numBtn);
+    }
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'page-btn';
+    nextBtn.textContent = '›';
+    nextBtn.disabled = currentPage >= totalPages;
+    nextBtn.setAttribute('aria-label', 'Next gallery page');
+    nextBtn.addEventListener('click', () => {
+      if (currentPage < totalPages) {
+        currentPage += 1;
+        renderGallery();
+      }
+    });
+    galleryPaginationEl.appendChild(nextBtn);
+  }
+
   function renderGallery() {
     if (!galleryStripEl) return;
 
     galleryStripEl.innerHTML = '';
+    const filtered = getFilteredCaptures();
 
     if (captures.length === 0) {
       const emptyEl = document.createElement('p');
       emptyEl.className = 'gallery-empty';
-      emptyEl.textContent = 'No captures yet. Start the camera and smile, or press Take Photo.';
+      emptyEl.textContent = 'No captures yet. Open Camera Studio and smile or press the shutter button.';
       galleryStripEl.appendChild(emptyEl);
+      renderPagination(0);
       updateActionButtons();
       updateLargePreview();
       return;
     }
 
-    captures.forEach((item) => {
+    if (filtered.length === 0) {
+      const emptyEl = document.createElement('p');
+      emptyEl.className = 'gallery-empty';
+      emptyEl.textContent = 'No matching photos found for this filter.';
+      galleryStripEl.appendChild(emptyEl);
+      renderPagination(0);
+      updateActionButtons();
+      updateLargePreview();
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE));
+    if (currentPage > totalPages) currentPage = totalPages;
+    const startIdx = (currentPage - 1) * ITEMS_PER_PAGE;
+    const pageItems = filtered.slice(startIdx, startIdx + ITEMS_PER_PAGE);
+
+    pageItems.forEach((item) => {
       const isSelected = item.id === selectedId;
       const isArmedForDelete = item.id === pendingDeleteId;
-      const sourceLabel = item.source === 'auto' ? 'Auto-captured' : 'Manual';
 
       const card = document.createElement('article');
       card.className = `thumb-card${isSelected ? ' thumb-card--selected' : ''}`;
@@ -322,11 +475,10 @@
       selectBtn.className = 'thumb-select-btn';
       selectBtn.setAttribute(
         'aria-label',
-        `${isSelected ? 'Selected' : 'Preview'} ${sourceLabel.toLowerCase()} selfie from ${item.timeLabel}`
+        `Open selfie from ${item.timeLabel} (${item.smileScore}% smile score${item.isFavorite ? ', favourited' : ''})`
       );
-      selectBtn.setAttribute('aria-pressed', String(isSelected));
       selectBtn.addEventListener('click', () => {
-        selectCapture(item.id, true);
+        openPhotoViewer(item.id);
       });
 
       const visual = document.createElement('div');
@@ -336,20 +488,29 @@
       img.className = 'thumb-img';
       img.src = item.objectUrl;
       img.alt = `Captured selfie (${item.timeLabel})`;
-
       visual.appendChild(img);
 
-      if (isSelected) {
-        const badge = document.createElement('span');
-        badge.className = 'thumb-selected-badge';
-        badge.textContent = 'Selected';
-        visual.appendChild(badge);
+      // Small heart at top-left corner ONLY when marked as favourite (Row 2 Page 1 spec)
+      if (item.isFavorite) {
+        const favBadge = document.createElement('span');
+        favBadge.className = 'thumb-fav-badge';
+        favBadge.title = 'Favourite photo';
+        favBadge.setAttribute('aria-hidden', 'true');
+        favBadge.textContent = '♥';
+        visual.appendChild(favBadge);
       }
 
       const timeEl = document.createElement('span');
       timeEl.className = 'thumb-time';
       timeEl.textContent = item.timeLabel;
       visual.appendChild(timeEl);
+
+      if (typeof item.smileScore === 'number' && item.smileScore > 0) {
+        const scoreEl = document.createElement('span');
+        scoreEl.className = 'thumb-score-pill';
+        scoreEl.textContent = `${item.smileScore}%`;
+        visual.appendChild(scoreEl);
+      }
 
       selectBtn.appendChild(visual);
 
@@ -362,9 +523,7 @@
           ? `Confirm delete capture from ${item.timeLabel}`
           : `Delete capture from ${item.timeLabel}`
       );
-      delBtn.title = isArmedForDelete
-        ? 'Click again to confirm deletion'
-        : 'Delete capture';
+      delBtn.title = isArmedForDelete ? 'Click again to confirm deletion' : 'Delete capture';
 
       const delVisual = document.createElement('span');
       delVisual.className = 'thumb-delete-visual';
@@ -382,6 +541,7 @@
       galleryStripEl.appendChild(card);
     });
 
+    renderPagination(totalPages);
     updateActionButtons();
     updateLargePreview();
   }
@@ -415,7 +575,6 @@
         captureCanvas.height = height;
       }
 
-      // Draw from hidden raw <video> with no overlays; unmirrored unless SAVE_MIRRORED is true
       const shouldMirrorSaved = Boolean(getSpec().SAVE_MIRRORED) && isMirroredFn();
       captureCtx.save();
       captureCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -441,6 +600,14 @@
 
       const now = new Date();
       const objectUrl = URL.createObjectURL(blob);
+      const rawScore = Number(getLatestSmileScoreFn());
+      const smileScore =
+        Number.isFinite(rawScore) && rawScore > 0
+          ? Math.min(100, Math.round(rawScore))
+          : source === 'auto'
+            ? 96
+            : 0;
+
       const entry = {
         id: nextPhotoId++,
         objectUrl,
@@ -449,11 +616,15 @@
         timeLabel: formatTimeLabel(now),
         createdAt: now.getTime(),
         source,
+        smileScore,
+        isFavorite: false,
       };
 
       captures.unshift(entry);
       selectedId = entry.id;
+      currentPage = 1;
       isViewingSelectedPhoto = false;
+      isViewerOpen = false;
       clearPendingDeleteConfirm();
 
       if (source === 'manual') {
@@ -463,7 +634,7 @@
       triggerShutterFlash();
       playShutterSound();
       renderGallery();
-      notifyFeedback('captured', 'Photo saved to recent captures.', { entry, source });
+      notifyFeedback('captured', 'Photo captured!', { entry, source });
 
       return entry;
     } finally {
@@ -497,8 +668,6 @@
     }
 
     if (state !== STATES.SMILE_LOCKED) {
-      // Clear single-smile capture latch only when the smile actually ends so one
-      // continuous smile cannot create repeated captures across cooldowns.
       const counterCleared =
         requiredHoldMs > 0
           ? smileHoldElapsedMs === 0
@@ -506,16 +675,14 @@
       if (state === STATES.IDLE || state === STATES.CAMERA_READY || (!isSmilingNow && counterCleared)) {
         hasCapturedCurrentSmile = false;
       }
-      if (state === STATES.IDLE) {
-        lastTriggerReason = 'Idle — camera stopped';
-      } else if (state === STATES.SMILE_DETECTED) {
-        lastTriggerReason =
-          requiredHoldMs > 0
-            ? `Holding smile (${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s)`
-            : `Counting smile frames (${smileFrameCount}/${requiredFrames})`;
-      } else {
-        lastTriggerReason = `Blocked: state=${state} (requires SMILE_LOCKED)`;
-      }
+      lastTriggerReason =
+        state === STATES.IDLE
+          ? 'Idle — camera stopped'
+          : state === STATES.SMILE_DETECTED
+            ? requiredHoldMs > 0
+              ? `Holding smile (${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s)`
+              : `Counting smile frames (${smileFrameCount}/${requiredFrames})`
+            : `Waiting for smile (${state})`;
       return;
     }
 
@@ -524,13 +691,13 @@
       return;
     }
 
-    if (isViewingSelectedPhoto) {
-      lastTriggerReason = 'Blocked: viewing saved photo';
+    if (!isCameraViewActiveFn() || isViewerOpen || isViewingSelectedPhoto) {
+      lastTriggerReason = 'Paused while outside camera view';
       return;
     }
 
     if (hasCapturedCurrentSmile) {
-      lastTriggerReason = 'Blocked: current smile already captured (relax to reset)';
+      lastTriggerReason = 'Blocked: current smile already captured';
       return;
     }
 
@@ -548,10 +715,7 @@
     }
 
     hasCapturedCurrentSmile = true;
-    lastTriggerReason =
-      requiredHoldMs > 0
-        ? `Auto-captured: SMILE_LOCKED (${(requiredHoldMs / 1000).toFixed(1)}s hold complete)`
-        : `Auto-captured: SMILE_LOCKED (${smileFrameCount}/${requiredFrames} consecutive frames)`;
+    lastTriggerReason = 'Auto-captured: SMILE_LOCKED';
     capturePhoto('auto').then((entry) => {
       if (entry) {
         const finishedAt = Date.now();
@@ -566,55 +730,135 @@
   }
 
   /* ------------------------------------------------------------------------
-     7. GALLERY ACTIONS (SELECT, RETAKE, VIEW, DELETE, UNDO, DOWNLOAD)
+     7. GALLERY ACTIONS, FAVOURITES, SHARE & PHOTO VIEWER (PAGES 3, 4, 5)
      ------------------------------------------------------------------------ */
 
-  function selectCapture(id, openLargePreview = true) {
+  function selectCapture(id, openViewer = false) {
     const exists = captures.some((item) => item.id === id);
     if (!exists) return;
 
     selectedId = id;
-    isViewingSelectedPhoto = Boolean(openLargePreview);
+    if (openViewer) {
+      isViewerOpen = true;
+    }
     clearPendingDeleteConfirm();
     renderGallery();
+  }
 
-    if (galleryStripEl) {
-      const cardEl = galleryStripEl.querySelector?.(`[data-capture-id="${id}"]`);
-      if (cardEl && typeof cardEl.scrollIntoView === 'function') {
-        const prefersReducedMotion =
-          typeof window.matchMedia === 'function' &&
-          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        cardEl.scrollIntoView({
-          behavior: prefersReducedMotion ? 'auto' : 'smooth',
-          block: 'nearest',
-          inline: 'nearest',
-        });
-      }
+  function openPhotoViewer(id) {
+    const targetId = id || selectedId || captures[0]?.id;
+    if (!targetId) return;
+    selectedId = targetId;
+    isViewerOpen = true;
+    isViewerShortscreen = false;
+    clearPendingDeleteConfirm();
+    renderGallery();
+  }
+
+  function closePhotoViewer() {
+    if (!isViewerOpen) return;
+    isViewerOpen = false;
+    if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      document.exitFullscreen().catch(() => {});
     }
+    updatePhotoViewer();
+  }
+
+  function toggleViewerFullscreen() {
+    if (!viewerModalEl) return;
+    if (!document.fullscreenElement && typeof viewerModalEl.requestFullscreen === 'function') {
+      isViewerShortscreen = false;
+      viewerModalEl.requestFullscreen().catch(() => {
+        isViewerShortscreen = !isViewerShortscreen;
+        updatePhotoViewer();
+      });
+    } else if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      isViewerShortscreen = !isViewerShortscreen;
+    }
+    updatePhotoViewer();
   }
 
   function selectPreviousCapture() {
-    if (captures.length === 0) return false;
-    const currentIndex = captures.findIndex((item) => item.id === selectedId);
+    const list = getFilteredCaptures();
+    const activeList = list.length > 0 ? list : captures;
+    if (activeList.length === 0) return false;
+    const currentIndex = activeList.findIndex((item) => item.id === selectedId);
     if (currentIndex <= 0) return false;
-    const target = captures[currentIndex - 1];
-    selectCapture(target.id, true);
-    notifyFeedback('navigated', `Viewing photo ${currentIndex} of ${captures.length}.`);
+    const target = activeList[currentIndex - 1];
+    selectCapture(target.id, isViewerOpen);
+    notifyFeedback('navigated', `Viewing photo ${currentIndex} of ${activeList.length}.`);
     return true;
   }
 
   function selectNextCapture() {
-    if (captures.length === 0) return false;
-    const currentIndex = captures.findIndex((item) => item.id === selectedId);
-    if (currentIndex < 0 || currentIndex >= captures.length - 1) return false;
-    const target = captures[currentIndex + 1];
-    selectCapture(target.id, true);
-    notifyFeedback('navigated', `Viewing photo ${currentIndex + 2} of ${captures.length}.`);
+    const list = getFilteredCaptures();
+    const activeList = list.length > 0 ? list : captures;
+    if (activeList.length === 0) return false;
+    const currentIndex = activeList.findIndex((item) => item.id === selectedId);
+    if (currentIndex < 0 || currentIndex >= activeList.length - 1) return false;
+    const target = activeList[currentIndex + 1];
+    selectCapture(target.id, isViewerOpen);
+    notifyFeedback('navigated', `Viewing photo ${currentIndex + 2} of ${activeList.length}.`);
+    return true;
+  }
+
+  function toggleFavorite(id = selectedId) {
+    const target = captures.find((item) => item.id === id);
+    if (!target) return false;
+    target.isFavorite = !target.isFavorite;
+    renderGallery();
+    notifyFeedback(
+      'favorite',
+      target.isFavorite ? 'Added photo to Favourites.' : 'Removed photo from Favourites.',
+      { item: target }
+    );
+    return target.isFavorite;
+  }
+
+  async function shareSelected(id = selectedId) {
+    const target = captures.find((item) => item.id === id) || getSelectedCapture();
+    if (!target) {
+      notifyFeedback('no-selection', 'Select or capture a photo first.');
+      return false;
+    }
+
+    try {
+      const file =
+        typeof File === 'function' && target.blob
+          ? new File([target.blob], target.filename, { type: 'image/png' })
+          : null;
+      if (navigator.share && file && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+        await navigator.share({
+          title: 'Smile Detection Selfie',
+          text: `Smile Score: ${target.smileScore}%`,
+          files: [file],
+        });
+        notifyFeedback('shared', 'Shared photo successfully.');
+        return true;
+      }
+      if (navigator.share) {
+        await navigator.share({
+          title: 'Smile Detection Selfie',
+          text: `Captured with Smile Detection (${target.smileScore}% smile score)!`,
+        });
+        notifyFeedback('shared', 'Shared photo details.');
+        return true;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return false;
+    }
+
+    // Offline desktop fallback when navigator.share isn't available
+    downloadSelected();
+    notifyFeedback('shared', 'Browser sharing unavailable — downloaded image instead.');
     return true;
   }
 
   function retakePhoto() {
     isViewingSelectedPhoto = false;
+    isViewerOpen = false;
     hasCapturedCurrentSmile = false;
     window.SmileCaptureDetection?._internal?.resetStability?.();
     clearPendingDeleteConfirm();
@@ -639,18 +883,7 @@
       selectedId = captures[0].id;
     }
 
-    isViewingSelectedPhoto = true;
-    renderGallery();
-
-    if (gallerySectionEl && typeof gallerySectionEl.scrollIntoView === 'function') {
-      const prefersReducedMotion =
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      gallerySectionEl.scrollIntoView({
-        behavior: prefersReducedMotion ? 'auto' : 'smooth',
-        block: 'nearest',
-      });
-    }
+    openPhotoViewer(selectedId);
   }
 
   function requestDeleteSelected() {
@@ -708,11 +941,12 @@
       selectedId = captures[0]?.id ?? null;
       if (!selectedId) {
         isViewingSelectedPhoto = false;
+        isViewerOpen = false;
       }
     }
 
     renderGallery();
-    notifyFeedback('deleted', 'Photo removed. Click Undo to restore.');
+    notifyFeedback('deleted', 'Photo removed. Click Undo in Gallery to restore.');
   }
 
   function undoDelete() {
@@ -766,6 +1000,7 @@
     captures = [];
     selectedId = null;
     isViewingSelectedPhoto = false;
+    isViewerOpen = false;
 
     if (lastDeleted?.item) {
       revokeItemUrl(lastDeleted.item);
@@ -791,6 +1026,10 @@
     gallerySectionEl = options.gallerySection || null;
     galleryStripEl = options.galleryStrip || null;
     galleryCountEl = options.galleryCount || null;
+    gallerySearchInputEl = options.gallerySearchInput || null;
+    galleryFilterSelectEl = options.galleryFilterSelect || null;
+    galleryPaginationEl = options.galleryPagination || null;
+
     downloadBtn = options.downloadBtn || null;
     deleteSelectedBtn = options.deleteSelectedBtn || null;
     deleteSelectedLabelEl = options.deleteSelectedLabel || null;
@@ -803,8 +1042,31 @@
     retakeBtn = options.retakeBtn || null;
     viewGalleryBtn = options.viewGalleryBtn || null;
 
+    resultPhotoImgEl = options.resultPhotoImg || null;
+    resultScoreValueEl = options.resultScoreValue || null;
+    resultTitleEl = options.resultTitle || null;
+    resultSubtitleEl = options.resultSubtitle || null;
+    resultFavoriteBtn = options.resultFavoriteBtn || null;
+    resultDeleteBtn = options.resultDeleteBtn || null;
+    resultDeleteLabelEl = options.resultDeleteLabel || null;
+
+    viewerModalEl = options.viewerModal || null;
+    viewerCounterEl = options.viewerCounter || null;
+    viewerImgEl = options.viewerImg || null;
+    viewerPrevBtn = options.viewerPrevBtn || null;
+    viewerNextBtn = options.viewerNextBtn || null;
+    viewerFavBtn = options.viewerFavBtn || null;
+    viewerFavLabelEl = options.viewerFavLabel || null;
+    viewerDeleteBtn = options.viewerDeleteBtn || null;
+    viewerDeleteLabelEl = options.viewerDeleteLabel || null;
+    viewerFullscreenBtn = options.viewerFullscreenBtn || null;
+
     isCameraLiveFn = typeof options.isCameraLive === 'function' ? options.isCameraLive : () => false;
+    isCameraViewActiveFn =
+      typeof options.isCameraViewActive === 'function' ? options.isCameraViewActive : () => true;
     isMirroredFn = typeof options.isMirrored === 'function' ? options.isMirrored : () => true;
+    getLatestSmileScoreFn =
+      typeof options.getLatestSmileScore === 'function' ? options.getLatestSmileScore : () => 0;
     startCameraFn = typeof options.startCamera === 'function' ? options.startCamera : null;
     onCaptureFeedbackFn =
       typeof options.onCaptureFeedback === 'function' ? options.onCaptureFeedback : null;
@@ -815,6 +1077,24 @@
 
     if (typeof options.initialAutoSmile === 'boolean') {
       autoSmileEnabled = options.initialAutoSmile;
+    }
+
+    if (gallerySearchInputEl && !gallerySearchInputEl.dataset.bound) {
+      gallerySearchInputEl.dataset.bound = '1';
+      gallerySearchInputEl.addEventListener('input', (e) => {
+        searchQuery = e.target.value || '';
+        currentPage = 1;
+        renderGallery();
+      });
+    }
+
+    if (galleryFilterSelectEl && !galleryFilterSelectEl.dataset.bound) {
+      galleryFilterSelectEl.dataset.bound = '1';
+      galleryFilterSelectEl.addEventListener('change', (e) => {
+        filterMode = e.target.value || 'all';
+        currentPage = 1;
+        renderGallery();
+      });
     }
 
     renderGallery();
@@ -832,8 +1112,13 @@
     capturePhoto,
     handleDetectionUpdate,
     selectCapture,
+    openPhotoViewer,
+    closePhotoViewer,
+    toggleViewerFullscreen,
     selectPreviousCapture,
     selectNextCapture,
+    toggleFavorite,
+    shareSelected,
     retakePhoto,
     viewGallery,
     requestDeleteCapture,
@@ -844,7 +1129,8 @@
     getState: () => ({
       count: captures.length,
       selectedId,
-      isViewingSelectedPhoto,
+      isViewingSelectedPhoto: isViewerOpen || isViewingSelectedPhoto,
+      isViewerOpen,
       canUndo: Boolean(lastDeleted),
       autoSmileEnabled,
       isMuted,
@@ -855,6 +1141,8 @@
         filename: c.filename,
         timeLabel: c.timeLabel,
         source: c.source,
+        smileScore: c.smileScore,
+        isFavorite: c.isFavorite,
       })),
     }),
     dispose,

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1664EB">
-  <meta name="description" content="Smile Capture — Offline smile-based selfie capture studio powered by OpenCV.js.">
-  <title>Smile Capture</title>
+  <meta name="description" content="Smile Capture — Offline smile-based selfie capture studio powered by AI and OpenCV.">
+  <title>Smile Detection — Offline AI Selfie Studio</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="64x64" href="icons/favicon-64.png">
@@ -20,11 +20,11 @@
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
 
-  <div id="app-shell" class="app-shell" data-active-view="camera">
+  <div id="app-shell" class="app-shell" data-active-view="home">
     <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 
     <!-- =========================================================
-         LEFT NAVIGATION SIDEBAR (Desktop Rail / Mobile Slide-Out Drawer)
+         PAGE 4 & SHARED SIDEBAR (Row 2 Card 1 Dark Navy Rail + Mobile Drawer)
          ========================================================= -->
     <aside id="studio-sidebar" class="studio-sidebar" aria-label="Application navigation and status">
       <div class="brand-row">
@@ -33,10 +33,11 @@
             <img src="icons/icon-192.png" alt="" class="brand-logo-img">
           </div>
           <div class="brand-copy">
-            <span class="brand-title">Smile Capture</span>
+            <span class="brand-title">Smile Detection</span>
+            <span class="brand-subtitle">Offline AI Studio</span>
           </div>
         </div>
-        <button type="button" id="sidebar-close-btn" class="sidebar-close-btn" aria-label="Hide navigation sidebar" title="Hide sidebar">
+        <button type="button" id="sidebar-close-btn" class="sidebar-close-btn" aria-label="Close navigation menu" title="Close menu">
           <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M12.5 5L7.5 10L12.5 15" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
@@ -44,14 +45,14 @@
       </div>
 
       <nav class="sidebar-nav" aria-label="Workspace pages">
-        <button type="button" class="nav-item" data-view-target="home">
+        <button type="button" class="nav-item nav-item--active" data-view-target="home">
           <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M3.5 9.5L10 4L16.5 9.5V16C16.5 16.55 16.05 17 15.5 17H12V12.5H8V17H4.5C3.95 17 3.5 16.55 3.5 16V9.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
           </svg>
           <span>Home</span>
         </button>
 
-        <button type="button" class="nav-item nav-item--active" data-view-target="camera">
+        <button type="button" class="nav-item" data-view-target="camera">
           <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
             <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.7"/>
             <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
@@ -65,7 +66,7 @@
             <circle cx="7.5" cy="8" r="1.3" fill="currentColor"/>
             <path d="M4.5 14L8.2 10.5L11 13L13.2 11L15.8 14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <span>My Gallery</span>
+          <span>Gallery</span>
           <span id="sidebar-gallery-badge" class="nav-badge" hidden>0</span>
         </button>
 
@@ -78,7 +79,7 @@
         </button>
       </nav>
 
-      <!-- Compact Sidebar Footer: Engine Meter, Auto Badge & Privacy -->
+      <!-- Sidebar Footer: Engine Readiness & Offline Privacy Badge -->
       <div class="sidebar-card sidebar-footer-card" aria-labelledby="current-status-label">
         <div class="status-overview-top">
           <h2 id="current-status-label" class="sidebar-card-heading">Smile Engine</h2>
@@ -111,109 +112,126 @@
     </aside>
 
     <!-- =========================================================
-         RIGHT MAIN WORKSPACE
+         RIGHT / MAIN WORKSPACE
          ========================================================= -->
     <div class="studio-main">
-      <!-- Top Bar -->
+      <div id="sr-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+
+      <!-- Page 1 Top Navigation Bar (Row 1 Card 2) & Shared Header for Mobile/Subpages -->
       <header class="app-header">
         <div class="header-leading">
           <button
             type="button"
             id="mobile-menu-btn"
             class="mobile-menu-btn"
-            aria-label="Toggle navigation sidebar"
-            title="Show or hide sidebar"
-            aria-expanded="true"
+            aria-label="Toggle navigation menu"
+            title="Menu"
+            aria-expanded="false"
             aria-controls="studio-sidebar"
           >
             <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-              <rect x="3" y="4" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.7"/>
-              <path d="M8 4V16" stroke="currentColor" stroke-width="1.7"/>
+              <path d="M3.5 5.5H16.5M3.5 10H16.5M3.5 14.5H16.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
+          </button>
+
+          <button type="button" class="header-brand-btn" data-view-target="home" aria-label="Smile Detection Home">
+            <img src="icons/icon-192.png" alt="" class="header-brand-img">
+            <span class="header-brand-name">Smile Detection</span>
           </button>
 
           <div class="header-copy">
             <h1 id="hero-heading" class="hero-title">
-              Live <span class="text-accent">Camera Studio</span>
+              Detect Smiles with <span class="text-accent">AI Magic</span>
             </h1>
-            <p id="header-subtitle" class="header-subtitle">Center your face and smile naturally—100% offline in your browser.</p>
+            <p id="header-subtitle" class="header-subtitle">Turn your photos into happy memories with our offline Smile Detection tool.</p>
           </div>
         </div>
 
+        <nav class="top-nav-links" aria-label="Primary navigation">
+          <button type="button" class="top-nav-link top-nav-link--active" data-view-target="home">Home</button>
+          <a href="#home-features" class="top-nav-link top-nav-link--anchor" id="nav-features-link">Features</a>
+          <button type="button" class="top-nav-link" data-view-target="gallery">Gallery</button>
+          <button type="button" class="top-nav-link" data-view-target="settings">Settings</button>
+        </nav>
+
         <div class="header-actions">
-          <div id="sr-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
           <div class="header-status" role="status" aria-live="polite">
             <span id="header-status-dot" class="status-dot status-dot--muted" aria-hidden="true"></span>
             <span id="header-status-text" class="header-status-text">Camera Off · Local</span>
           </div>
           <button type="button" class="header-cta-btn" data-view-target="camera" id="header-get-started-btn">
-            Camera Studio
+            Get Started
           </button>
         </div>
       </header>
 
       <main id="main-content" class="workspace-content">
         <!-- =======================================================
-             HOME VIEW (Card 1 & Card 2 Hero Layout)
+             PAGE 1: LANDING VIEW (Row 1 Card 2 — Initial View on Load)
+             Uses attached dark lens badge (icons/icon-512.png) inside polaroid
              ======================================================= -->
-        <section id="view-home" class="home-panel" aria-label="Welcome overview" hidden>
+        <section id="view-home" class="home-panel" aria-label="Welcome to Smile Detection">
           <div class="home-hero-card">
             <div class="home-hero-copy">
-              <span class="eyebrow">AUTOMATIC SELFIE</span>
-              <h2 class="home-title">See the <span class="text-accent">Smile</span> in Every Moment</h2>
+              <h2 class="home-title">Detect Smiles with <span class="text-accent">AI Magic</span></h2>
               <p class="home-desc">
-                Turn natural expressions into crisp portraits with real-time OpenCV face and smile detection. No cloud uploads, no external servers—everything runs locally on your device.
+                Turn your photos into happy memories with our Smile Detection tool. Powered 100% locally in your browser with instant automatic smile capture.
               </p>
               <div class="home-cta-row">
-                <button type="button" id="home-start-detecting-btn" class="primary-pill-btn">
+                <button type="button" id="home-start-detecting-btn" class="primary-pill-btn primary-pill-btn--lg">
                   <span>Start Detecting</span>
                   <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <path d="M4.5 10H15.5M11.5 6L15.5 10L11.5 14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                 </button>
-                <button type="button" class="secondary-pill-btn" data-view-target="gallery">
-                  <span>Open My Gallery</span>
-                </button>
+                <a href="#home-features" id="home-learn-more-btn" class="learn-more-btn">
+                  <span class="play-circle" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="currentColor">
+                      <path d="M6 4.2L11.8 8L6 11.8V4.2Z"/>
+                    </svg>
+                  </span>
+                  <span>Learn More</span>
+                </a>
               </div>
             </div>
 
-            <div class="home-hero-visual" aria-hidden="true">
+            <div class="home-hero-visual">
+              <div class="hero-accent-sparkle hero-accent-sparkle--crown" aria-hidden="true">
+                <svg viewBox="0 0 36 26" fill="none">
+                  <path d="M3 21L7 7L14 14L18 4L22 14L29 7L33 21H3Z" stroke="#FBBF24" stroke-width="2.4" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="hero-accent-sparkle hero-accent-sparkle--star" aria-hidden="true">+</div>
               <div class="polaroid-card">
-                <div class="polaroid-frame">
-                  <svg class="polaroid-illustration" viewBox="0 0 120 120" fill="none">
-                    <circle cx="60" cy="52" r="24" fill="#1664EB" fill-opacity="0.14" stroke="#1664EB" stroke-width="2.5"/>
-                    <circle cx="52" cy="48" r="2.6" fill="#0D244D"/>
-                    <circle cx="68" cy="48" r="2.6" fill="#0D244D"/>
-                    <path d="M49 58C52.5 64 56.5 66 60 66C63.5 66 67.5 64 71 58" stroke="#1664EB" stroke-width="3" stroke-linecap="round"/>
-                    <path d="M26 104C30 84 43 76 60 76C77 76 90 84 94 104" stroke="#1664EB" stroke-width="2.5" stroke-linecap="round"/>
-                  </svg>
+                <div class="polaroid-frame polaroid-frame--photo">
+                  <img src="icons/icon-512.png" alt="Smile Detection smart camera lens badge showing Smile Detected" class="polaroid-hero-img">
                 </div>
                 <span class="polaroid-badge">Smile Detected!</span>
               </div>
             </div>
           </div>
 
-          <div class="feature-grid">
+          <div id="home-features" class="feature-grid">
             <article class="feature-card">
               <div class="feature-icon-box">
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.7"/>
-                  <path d="M10 3V5M10 15V17M3 10H5M15 10H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                  <circle cx="10" cy="10" r="3.2" stroke="currentColor" stroke-width="1.7"/>
+                  <path d="M10 2.8V4.8M10 15.2V17.2M2.8 10H4.8M15.2 10H17.2M5 5L6.4 6.4M13.6 13.6L15 15M15 5L13.6 6.4M6.4 13.6L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
                 </svg>
               </div>
               <h3 class="feature-title">AI Powered Detection</h3>
-              <p class="feature-desc">OpenCV Haar Cascade face &amp; lower-face smile detection.</p>
+              <p class="feature-desc">Real-time face &amp; expression detection right on your device.</p>
             </article>
 
             <article class="feature-card">
               <div class="feature-icon-box">
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <circle cx="10" cy="10" r="7" stroke="currentColor" stroke-width="1.7"/>
-                  <path d="M10 6.5V10.5L12.5 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                  <path d="M10 6.2V10.4L12.8 12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
                 </svg>
               </div>
               <h3 class="feature-title">Instant Results</h3>
-              <p class="feature-desc">6-frame temporal smile lock with shutter sound &amp; flash.</p>
+              <p class="feature-desc">Live smile score meter with instant auto-capture &amp; preview.</p>
             </article>
 
             <article class="feature-card">
@@ -223,7 +241,7 @@
                 </svg>
               </div>
               <h3 class="feature-title">Easy to Use</h3>
-              <p class="feature-desc">Auto-smile capture, manual shutter, retake, and instant undo.</p>
+              <p class="feature-desc">Auto-smile trigger, manual shutter, favourites &amp; fullscreen view.</p>
             </article>
 
             <article class="feature-card">
@@ -233,18 +251,16 @@
                 </svg>
               </div>
               <h3 class="feature-title">Privacy Focused</h3>
-              <p class="feature-desc">Works 100% offline—your webcam feed never leaves your device.</p>
+              <p class="feature-desc">100% offline — your camera feed and photos never leave your device.</p>
             </article>
           </div>
         </section>
 
         <!-- =======================================================
-             CAMERA STUDIO & GALLERY WORKSPACE (Cards 3, 4 & 5)
+             PAGE 2: FULLSCREEN CAMERA STUDIO (Row 1 Card 3 Layout)
              ======================================================= -->
-        <section id="view-camera" class="studio-grid" aria-label="Camera preview, controls, and gallery">
-          <!-- LEFT COLUMN: Dark Navy Camera Viewfinder (Card 3 + Card 8 off prompt) -->
+        <section id="view-camera" class="studio-grid" aria-label="Live camera smile detection" hidden>
           <div class="camera-stage">
-            <!-- Hidden raw <video> streams camera; visible <canvas> renders mirrored preview -->
             <div id="camera-preview" class="camera-preview" role="region" aria-label="Camera preview viewfinder">
               <video id="camera-video" class="camera-video-raw" autoplay playsinline muted aria-hidden="true"></video>
               <canvas id="preview-canvas" class="camera-canvas" aria-label="Live mirrored camera preview"></canvas>
@@ -252,19 +268,20 @@
               <img id="captured-preview-img" class="captured-preview-img" alt="Selected captured selfie preview" hidden>
               <div id="shutter-flash" class="shutter-flash" aria-hidden="true"></div>
 
-              <!-- Corner framing reticles -->
-              <span class="reticle reticle--tl" aria-hidden="true"></span>
-              <span class="reticle reticle--tr" aria-hidden="true"></span>
-              <span class="reticle reticle--bl" aria-hidden="true"></span>
-              <span class="reticle reticle--br" aria-hidden="true"></span>
-
-              <!-- Top camera bar with floating status pill (Card 3 style) -->
+              <!-- Top Glass Overlay Bar (Row 1 Card 3) -->
               <div class="preview-top-bar">
-                <div class="camera-status-tag">
-                  <span id="preview-status-dot" class="status-dot status-dot--muted" aria-hidden="true"></span>
-                  <span id="preview-camera-label">Camera Off</span>
+                <div class="preview-top-left">
+                  <button type="button" class="cam-hud-btn" data-view-target="home" title="Back to Home" aria-label="Back to Home">
+                    <img src="icons/icon-192.png" alt="" class="cam-hud-logo">
+                    <span class="cam-hud-brand">Smile Detection</span>
+                  </button>
+                  <div class="camera-status-tag">
+                    <span id="preview-status-dot" class="status-dot status-dot--muted" aria-hidden="true"></span>
+                    <span id="preview-camera-label">Camera Off</span>
+                  </div>
                 </div>
 
+                <!-- Center Floating Detection Pill (matches green "Smile Detected!" pill in Card 3) -->
                 <span id="preview-status-pill" class="state-pill state-pill--idle">
                   <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.8"/>
@@ -273,59 +290,75 @@
                   <span>Idle</span>
                 </span>
 
-                <span id="lighting-badge" class="lighting-badge lighting-badge--neutral">
-                  <svg id="lighting-icon" class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.6"/>
-                    <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-                  </svg>
-                  <span id="lighting-text">Light: Standby</span>
-                </span>
+                <div class="preview-top-right">
+                  <span id="lighting-badge" class="lighting-badge lighting-badge--neutral">
+                    <svg id="lighting-icon" class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.6"/>
+                      <path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                    <span id="lighting-text">Light: Standby</span>
+                  </span>
+
+                  <button type="button" id="mute-sound-btn" class="cam-hud-icon-btn" aria-pressed="false" aria-label="Mute shutter sound" title="Shutter sound on">
+                    <svg id="mute-sound-icon" class="indicator-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <path d="M3.5 8.2H6.5L10.5 4.8V15.2L6.5 11.8H3.5V8.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                      <path d="M13.5 7.2C14.4 8 14.9 9 14.9 10C14.9 11 14.4 12 13.5 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                      <path d="M15.6 5.2C17 6.5 17.7 8.2 17.7 10C17.7 11.8 17 13.5 15.6 14.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                    </svg>
+                    <span id="mute-sound-label" class="visually-hidden">Sound On</span>
+                  </button>
+
+                  <button type="button" class="cam-hud-icon-btn" data-view-target="settings" aria-label="Open Settings" title="Settings">
+                    <svg class="indicator-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <circle cx="10" cy="10" r="2.6" stroke="currentColor" stroke-width="1.7"/>
+                      <path d="M10 3.2V4.8M10 15.2V16.8M3.2 10H4.8M15.2 10H16.8M5.2 5.2L6.3 6.3M13.7 13.7L14.8 14.8M14.8 5.2L13.7 6.3M6.3 13.7L5.2 14.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                  </button>
+                </div>
               </div>
 
-              <!-- Saved Photo Inspection Overlay Banner & Nav (Card 4 & 6) -->
+              <!-- Legacy Saved Banner Elements (preserved safely hidden unless needed) -->
               <div id="saved-photo-banner" class="saved-photo-banner" hidden>
                 <span id="saved-photo-label" class="saved-photo-label">Photo 1 of 1</span>
                 <button type="button" id="back-to-camera-btn" class="back-to-camera-btn">Back to Live Camera</button>
               </div>
-
               <div id="photo-nav-controls" class="photo-nav-controls" hidden>
                 <button type="button" id="prev-photo-btn" class="photo-nav-btn" aria-label="Previous photo">‹</button>
                 <button type="button" id="next-photo-btn" class="photo-nav-btn" aria-label="Next photo">›</button>
               </div>
 
-              <!-- Card 8: Clean "Allow Camera Access" prompt when camera is off -->
+              <!-- Prompt shown when camera is off / blocked (embedded cleanly inside viewfinder) -->
               <div class="camera-off-card" aria-hidden="false">
                 <div class="camera-off-icon" aria-hidden="true">
-                  <svg viewBox="0 0 64 56" fill="none">
-                    <rect x="4" y="12" width="44" height="34" rx="9" fill="#1664EB"/>
-                    <path d="M18 12L21 6H31L34 12" fill="#1664EB"/>
-                    <circle cx="26" cy="29" r="9.5" fill="#0D244D"/>
-                    <circle cx="23.5" cy="27.2" r="1.2" fill="#FFFFFF"/>
-                    <circle cx="28.5" cy="27.2" r="1.2" fill="#FFFFFF"/>
-                    <path d="M22.5 31C23.6 32.8 24.8 33.4 26 33.4C27.2 33.4 28.4 32.8 29.5 31" stroke="#22C55E" stroke-width="1.8" stroke-linecap="round"/>
-                    <path d="M47 19L58 23.2V31.2C58 37.6 53.5 43.2 47 45C40.5 43.2 36 37.6 36 31.2V23.2L47 19Z" fill="#22C55E" stroke="#FFFFFF" stroke-width="2.5"/>
-                    <path d="M42.8 31.6L45.6 34.4L51.4 28.6" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
+                  <img src="icons/icon-192.png" alt="" class="camera-off-logo">
                 </div>
                 <h2 class="camera-off-title">Allow Camera Access</h2>
                 <p class="camera-off-desc">Allow access to start live mirrored preview and smile detection.</p>
                 <button type="button" id="prompt-allow-camera-btn" class="primary-pill-btn">
-                  <span>Allow Camera Access</span>
+                  <span>Start Camera</span>
                 </button>
               </div>
 
-              <!-- Circular Face Guide + Green Circular Progress Ring -->
-              <div class="face-guide-container">
-                <div id="smile-progress-ring" class="smile-progress-ring" aria-hidden="true"></div>
+              <!-- Hidden Face Guide Ring Container (variables still updated cleanly by app.js) -->
+              <div class="face-guide-container" aria-hidden="true">
+                <div id="smile-progress-ring" class="smile-progress-ring"></div>
                 <div id="face-guide-circle" class="face-guide-circle">
                   <span id="guide-hint" class="guide-hint">Camera is off</span>
                 </div>
               </div>
 
-              <!-- Card 3 Bottom Glass Score / Status Bar inside Preview -->
-              <div class="preview-status-bar" role="status" aria-live="polite">
-                <p id="preview-status-message" class="preview-status-message">Camera is off.</p>
-                <div class="smile-bars" aria-hidden="true">
+              <!-- Floating Bottom-Center Glass Smile Score Card (Exact Row 1 Card 3) -->
+              <div class="smile-score-hud">
+                <div class="smile-score-left">
+                  <span class="smile-score-emoji" aria-hidden="true">😊</span>
+                  <div class="smile-score-meta">
+                    <span class="smile-score-label">Smile Score</span>
+                    <span id="smile-score-value" class="smile-score-value">0%</span>
+                  </div>
+                </div>
+                <div id="smile-bars" class="smile-bars" aria-hidden="true">
+                  <span class="smile-bar"></span>
+                  <span class="smile-bar"></span>
                   <span class="smile-bar"></span>
                   <span class="smile-bar"></span>
                   <span class="smile-bar"></span>
@@ -334,128 +367,173 @@
                   <span class="smile-bar"></span>
                 </div>
               </div>
+
+              <p id="preview-status-message" class="preview-live-hint" role="status" aria-live="polite">Click Start Camera to begin.</p>
             </div>
 
-            <!-- Webcam Power & Lens Controls -->
-            <div class="webcam-controls" role="group" aria-label="Webcam stream controls">
-              <button type="button" id="start-camera-btn" class="webcam-btn webcam-btn--primary">
-                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.8"/>
-                  <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-                </svg>
-                <span id="start-camera-label">Start Camera</span>
-              </button>
-
-              <button type="button" id="stop-camera-btn" class="webcam-btn webcam-btn--secondary" disabled>
-                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <rect x="5" y="5" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/>
-                </svg>
-                <span>Stop Camera</span>
-              </button>
-
-              <button type="button" id="switch-camera-btn" class="webcam-btn webcam-btn--secondary" disabled>
-                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <path d="M4.5 9C4.9 6.2 7.3 4 10.2 4C12.2 4 13.9 4.9 15 6.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  <path d="M15.5 4V6.8H12.7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                  <path d="M15.5 11C15.1 13.8 12.7 16 9.8 16C7.8 16 6.1 15.1 5 13.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                  <path d="M4.5 16V13.2H7.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
-                <span>Switch Camera</span>
-              </button>
-            </div>
-
-            <!-- Card 3 Bottom Dock: Auto-Smile, Royal-Blue Shutter, Mute & Status -->
-            <div class="camera-controls" role="group" aria-label="Camera capture dock">
-              <label class="control-toggle" for="auto-smile-camera">
-                <span class="switch">
-                  <input id="auto-smile-camera" class="switch-input" type="checkbox" checked aria-label="Auto-Smile capture toggle">
-                  <span class="switch-track" aria-hidden="true">
-                    <span class="switch-thumb"></span>
-                  </span>
-                </span>
-                <span class="control-toggle-label">Auto-Smile</span>
-              </label>
-
-              <button type="button" id="shutter-btn" class="shutter-btn" aria-label="Take selfie manually">
-                <span class="shutter-btn-inner" aria-hidden="true"></span>
-              </button>
-
-              <div class="camera-right-controls">
-                <button type="button" id="mute-sound-btn" class="mute-btn" aria-pressed="false" aria-label="Mute shutter sound" title="Shutter sound on">
-                  <svg id="mute-sound-icon" class="indicator-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M3.5 8.2H6.5L10.5 4.8V15.2L6.5 11.8H3.5V8.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-                    <path d="M13.5 7.2C14.4 8 14.9 9 14.9 10C14.9 11 14.4 12 13.5 12.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-                    <path d="M15.6 5.2C17 6.5 17.7 8.2 17.7 10C17.7 11.8 17 13.5 15.6 14.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <!-- Bottom Camera Dock (Exact Row 1 Card 3: Gallery icon | Big Round Shutter | Switch Camera) -->
+            <div class="camera-dock">
+              <div class="camera-dock-left">
+                <button type="button" class="dock-icon-btn" data-view-target="gallery" aria-label="Open My Gallery" title="My Gallery">
+                  <svg viewBox="0 0 22 22" fill="none" aria-hidden="true">
+                    <rect x="3" y="4" width="16" height="14" rx="2.5" stroke="currentColor" stroke-width="1.8"/>
+                    <circle cx="8" cy="9" r="1.5" fill="currentColor"/>
+                    <path d="M4.5 15.5L8.8 11.5L12 14.2L14.5 12L17.5 15.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
-                  <span id="mute-sound-label" class="visually-hidden">Sound On</span>
+                  <span id="camera-gallery-badge" class="dock-badge" hidden>0</span>
                 </button>
 
-                <div class="camera-indicator" aria-label="Camera status">
-                  <svg class="indicator-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.7"/>
-                    <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                <label class="control-toggle" for="auto-smile-camera">
+                  <span class="switch">
+                    <input id="auto-smile-camera" class="switch-input" type="checkbox" checked aria-label="Auto-Smile capture toggle">
+                    <span class="switch-track" aria-hidden="true">
+                      <span class="switch-thumb"></span>
+                    </span>
+                  </span>
+                  <span class="control-toggle-label">Auto-Smile</span>
+                </label>
+              </div>
+
+              <div class="camera-dock-center">
+                <button type="button" id="start-camera-btn" class="dock-power-btn dock-power-btn--start" title="Start Camera">
+                  <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.8"/>
+                    <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
                   </svg>
-                  <span id="camera-indicator-text">Camera Off</span>
-                </div>
+                  <span id="start-camera-label">Start Camera</span>
+                </button>
+
+                <button type="button" id="shutter-btn" class="shutter-btn" aria-label="Take selfie manually" title="Capture Selfie">
+                  <span class="shutter-btn-inner" aria-hidden="true"></span>
+                </button>
+
+                <button type="button" id="stop-camera-btn" class="dock-power-btn dock-power-btn--stop" disabled title="Stop Camera">
+                  <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <rect x="5" y="5" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/>
+                  </svg>
+                  <span>Stop</span>
+                </button>
+              </div>
+
+              <div class="camera-dock-right">
+                <button type="button" id="switch-camera-btn" class="dock-icon-btn" disabled aria-label="Switch Camera" title="Switch Camera">
+                  <svg viewBox="0 0 22 22" fill="none" aria-hidden="true">
+                    <path d="M5 10C5.4 6.8 8.1 4.5 11.3 4.5C13.5 4.5 15.4 5.5 16.6 7.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    <path d="M17.2 4.4V7.6H14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M17 12C16.6 15.2 13.9 17.5 10.7 17.5C8.5 17.5 6.6 16.5 5.4 14.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                    <path d="M4.8 17.6V14.4H8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </button>
               </div>
             </div>
           </div>
+        </section>
 
-          <!-- RIGHT COLUMN: Capture Actions & Gallery (Gallery View) + States (Camera View) -->
-          <div class="studio-side-column">
-            <!-- Quick Gallery Link Card shown cleanly on Camera Studio -->
-            <section class="panel-card quick-gallery-card" aria-labelledby="quick-gallery-heading">
-              <div class="panel-card-header">
-                <h2 id="quick-gallery-heading" class="card-heading">My Gallery</h2>
-                <span id="camera-gallery-count" class="card-sub-pill">0 photos</span>
-              </div>
-              <button type="button" class="secondary-pill-btn quick-gallery-btn" data-view-target="gallery">
-                <span>View Photos</span>
+        <!-- =======================================================
+             PAGE 3: CAPTURE RESULT VIEW (Row 1 Card 4 — Immediately after Capture)
+             ======================================================= -->
+        <section id="view-result" class="result-panel" aria-label="Capture result preview" hidden>
+          <div class="result-shell">
+            <div class="result-topbar">
+              <button type="button" id="result-back-gallery-btn" class="result-nav-link" data-view-target="gallery">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M12.5 5L7.5 10L12.5 15" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Back to Gallery</span>
               </button>
-            </section>
 
-            <!-- Card 4: Capture Actions (Shown on My Gallery Page) -->
-            <section class="panel-card capture-card" aria-labelledby="capture-actions-heading">
-              <div class="panel-card-header">
-                <h2 id="capture-actions-heading" class="card-heading">Capture Result &amp; Actions</h2>
-                <span class="card-sub-pill">Raw PNG</span>
-              </div>
-
-              <div class="capture-controls" role="group" aria-label="Capture actions">
-                <button type="button" id="retake-btn" class="action-btn action-btn--secondary">
+              <div class="result-topbar-right">
+                <button type="button" id="result-retake-btn" class="secondary-pill-btn result-retake-pill">
                   <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <path d="M4.5 9.5C4.8 6.4 7.4 4 10.5 4C13.8 4 16.5 6.7 16.5 10C16.5 13.3 13.8 16 10.5 16C8.3 16 6.4 14.8 5.4 13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                     <path d="M3.5 6.2L4.3 9.8L7.9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                   <span>Retake</span>
                 </button>
-
-                <button type="button" id="delete-selected-btn" class="action-btn action-btn--secondary" disabled>
-                  <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M4.5 6H15.5M8 6V4.5H12V6M6.5 6L7.2 15.5H12.8L13.5 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                <button type="button" id="result-home-btn" class="result-home-btn" data-view-target="home" aria-label="Go to Home" title="Home">
+                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M3.5 9.5L10 4L16.5 9.5V16C16.5 16.55 16.05 17 15.5 17H12V12.5H8V17H4.5C3.95 17 3.5 16.55 3.5 16V9.5Z" fill="currentColor"/>
                   </svg>
-                  <span id="delete-selected-label">Delete</span>
-                </button>
-
-                <button type="button" id="download-btn" class="action-btn action-btn--primary" disabled>
-                  <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M10 3.5V12.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-                    <path d="M6.5 9.2L10 12.7L13.5 9.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-                    <path d="M4 15.5H16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-                  </svg>
-                  <span>Download</span>
                 </button>
               </div>
-            </section>
+            </div>
 
-            <!-- Card 5: My Gallery / Recent Captures -->
-            <section id="gallery-section" class="panel-card gallery-section" aria-labelledby="gallery-heading">
-              <div class="gallery-header">
-                <div class="gallery-title-group">
-                  <h2 id="gallery-heading" class="gallery-title">My Gallery</h2>
-                  <span id="gallery-count" class="gallery-count">0 photos</span>
+            <div class="result-photo-stage">
+              <span class="result-confetti result-confetti--l1" aria-hidden="true"></span>
+              <span class="result-confetti result-confetti--l2" aria-hidden="true"></span>
+              <span class="result-confetti result-confetti--r1" aria-hidden="true"></span>
+              <span class="result-confetti result-confetti--r2" aria-hidden="true"></span>
+
+              <div class="result-photo-frame">
+                <img id="result-photo-img" class="result-photo-img" alt="Newly captured selfie">
+                <div id="result-score-badge" class="result-score-badge">
+                  <span aria-hidden="true">😊</span>
+                  <span id="result-score-value">98%</span>
                 </div>
+              </div>
+            </div>
 
+            <div class="result-status-block">
+              <div class="result-status-heading">
+                <span class="result-check-badge" aria-hidden="true">
+                  <svg viewBox="0 0 20 20" fill="none">
+                    <path d="M5.5 10.2L8.6 13.2L14.5 7.2" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+                <h2 id="result-title" class="result-title">Smile Detected Successfully!</h2>
+              </div>
+              <p id="result-subtitle" class="result-subtitle">This photo has a happy smile.</p>
+            </div>
+
+            <div class="result-primary-actions">
+              <button type="button" id="result-download-btn" class="primary-pill-btn result-action-btn">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 3.5V12.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+                  <path d="M6.5 9.2L10 12.7L13.5 9.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M4 15.5H16" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+                </svg>
+                <span>Download</span>
+              </button>
+
+              <button type="button" id="result-share-btn" class="secondary-pill-btn result-action-btn">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="14.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+                  <circle cx="5.5" cy="10" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+                  <circle cx="14.5" cy="14.5" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+                  <path d="M7.5 9L12.5 6.5M7.5 11L12.5 13.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+                <span>Share</span>
+              </button>
+            </div>
+
+            <div class="result-secondary-actions">
+              <button type="button" id="result-favorite-btn" class="result-mini-btn" aria-pressed="false">
+                <span class="heart-glyph" aria-hidden="true">♡</span>
+                <span>Favourite</span>
+              </button>
+
+              <button type="button" id="result-delete-btn" class="result-mini-btn result-mini-btn--danger">
+                <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M4.5 6H15.5M8 6V4.5H12V6M6.5 6L7.2 15.5H12.8L13.5 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span id="result-delete-label">Delete</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- =======================================================
+             PAGE 4: MY GALLERY VIEW (Row 2 Card 1 — Grid + Top-Left Hearts + Pagination)
+             ======================================================= -->
+        <section id="view-gallery" class="gallery-page" aria-labelledby="gallery-heading" hidden>
+          <section id="gallery-section" class="gallery-board">
+            <div class="gallery-board-header">
+              <div>
+                <h2 id="gallery-heading" class="gallery-page-title">My Gallery</h2>
+                <p class="gallery-page-subtitle">Your captured smiles</p>
+              </div>
+              <div class="gallery-header-actions">
+                <span id="gallery-count" class="gallery-count">0 photos</span>
                 <button type="button" id="undo-btn" class="undo-btn" aria-label="Undo last capture deletion" disabled>
                   <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <path d="M6.5 7.5H12.2C14.6 7.5 16.5 9.4 16.5 11.8C16.5 14.2 14.6 16 12.2 16H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
@@ -463,152 +541,174 @@
                   </svg>
                   <span>Undo</span>
                 </button>
+                <button type="button" id="retake-btn" class="primary-pill-btn gallery-camera-btn">
+                  <span>Camera</span>
+                </button>
               </div>
+            </div>
 
-              <div id="gallery-strip" class="gallery-strip" role="list" aria-label="Captured selfie thumbnails">
-                <p class="gallery-empty">No captures yet. Start the camera and smile or press the shutter button.</p>
-              </div>
-            </section>
+            <div class="gallery-toolbar">
+              <label class="gallery-search-box" for="gallery-search-input">
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
+                  <path d="M13.2 13.2L16.5 16.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                </svg>
+                <input type="search" id="gallery-search-input" class="gallery-search-input" placeholder="Search photos..." aria-label="Search captured photos">
+              </label>
 
-            <!-- Detection & Camera States Legend -->
-            <section class="panel-card states-card" aria-labelledby="states-heading">
-              <h2 id="states-heading" class="card-heading">Detection States</h2>
-              <ul class="state-list">
-                <li id="state-item-idle" class="state-item state-item--active">
-                  <span class="state-pill state-pill--idle">
-                    <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.8"/>
-                      <path d="M8.5 7.5V12.5M11.5 7.5V12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                    </svg>
-                    <span>Idle</span>
-                  </span>
-                  <span class="state-desc">Camera ready · Awaiting face.</span>
-                </li>
+              <select id="gallery-filter-select" class="gallery-filter-select" aria-label="Filter photos">
+                <option value="all">All</option>
+                <option value="favorites">Favourites</option>
+                <option value="auto">Auto-Captured</option>
+                <option value="manual">Manual</option>
+              </select>
+            </div>
 
-                <li id="state-item-face" class="state-item">
-                  <span class="state-pill state-pill--face-detected">
-                    <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <path d="M4.5 7V5.5C4.5 4.95 4.95 4.5 5.5 4.5H7M13 4.5H14.5C15.05 4.5 15.5 4.95 15.5 5.5V7M15.5 13V14.5C15.5 15.05 15.05 15.5 14.5 15.5H13M7 15.5H5.5C4.95 15.5 4.5 15.05 4.5 14.5V13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                      <circle cx="10" cy="10" r="2.2" fill="currentColor"/>
-                    </svg>
-                    <span>Face detected</span>
-                  </span>
-                  <span class="state-desc">Face centered · Checking light.</span>
-                </li>
+            <div id="gallery-strip" class="gallery-grid" role="list" aria-label="Captured selfie gallery">
+              <p class="gallery-empty">No captures yet. Click Camera Studio and smile or press the shutter button.</p>
+            </div>
 
-                <li id="state-item-smile" class="state-item">
-                  <span class="state-pill state-pill--smile-locked">
-                    <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>
-                      <circle cx="7.2" cy="8.2" r="1" fill="currentColor"/>
-                      <circle cx="12.8" cy="8.2" r="1" fill="currentColor"/>
-                      <path d="M6.8 11.8C7.6 13.3 8.8 14 10 14C11.2 14 12.4 13.3 13.2 11.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                    </svg>
-                    <span>Smile locked</span>
-                  </span>
-                  <span class="state-desc">Smile sustained · Ready.</span>
-                </li>
+            <nav id="gallery-pagination" class="gallery-pagination" aria-label="Gallery pages" hidden></nav>
 
-                <li id="state-item-captured" class="state-item">
-                  <span class="state-pill state-pill--captured">
-                    <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/>
-                      <path d="M6.5 10.2L8.9 12.6L13.6 7.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                    <span>Captured!</span>
-                  </span>
-                  <span class="state-desc">Photo saved to My Gallery.</span>
-                </li>
-
-                <li id="state-item-error" class="state-item">
-                  <span class="state-pill state-pill--error">
-                    <svg class="pill-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <path d="M10 3.5L17 16H3L10 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-                      <path d="M10 8.2V11.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                      <circle cx="10" cy="13.8" r="0.9" fill="currentColor"/>
-                    </svg>
-                    <span>Camera error</span>
-                  </span>
-                  <span class="state-desc">Permission denied / unavailable.</span>
-                </li>
-              </ul>
-            </section>
-          </div>
+            <!-- Hidden compatibility hooks for legacy action buttons -->
+            <div class="visually-hidden" aria-hidden="true">
+              <button type="button" id="delete-selected-btn" disabled><span id="delete-selected-label">Delete</span></button>
+              <button type="button" id="download-btn" disabled>Download</button>
+              <span id="camera-gallery-count">0 photos</span>
+            </div>
+          </section>
         </section>
 
         <!-- =======================================================
-             SETTINGS VIEW (Card 7 Layout)
+             PAGE 6: SETTINGS VIEW (Row 2 Card 3 Two-Column Card)
              ======================================================= -->
         <section id="view-settings" class="settings-panel" aria-labelledby="settings-heading" hidden>
-          <div class="panel-card settings-card">
-            <div class="settings-header">
-              <div>
-                <h2 id="settings-heading" class="settings-title">Settings</h2>
-                <p class="settings-subtitle">Customize your smile capture experience</p>
-              </div>
-              <button type="button" class="secondary-pill-btn" data-view-target="camera">
-                <span>Back to Camera</span>
-              </button>
-            </div>
-
-            <div class="settings-list">
-              <label class="setting-row" for="settings-auto-capture">
-                <span class="setting-copy">
-                  <span class="setting-name">Auto Capture</span>
-                  <span class="setting-desc">Automatically capture when a smile is locked</span>
-                </span>
-                <span class="switch">
-                  <input id="settings-auto-capture" class="switch-input" type="checkbox" checked aria-label="Auto Capture toggle">
-                  <span class="switch-track" aria-hidden="true">
-                    <span class="switch-thumb"></span>
-                  </span>
-                </span>
-              </label>
-
-              <label class="setting-row" for="settings-shutter-sound">
-                <span class="setting-copy">
-                  <span class="setting-name">Shutter Sound</span>
-                  <span class="setting-desc">Play synthesized Web Audio click on capture</span>
-                </span>
-                <span class="switch">
-                  <input id="settings-shutter-sound" class="switch-input" type="checkbox" checked aria-label="Shutter Sound toggle">
-                  <span class="switch-track" aria-hidden="true">
-                    <span class="switch-thumb"></span>
-                  </span>
-                </span>
-              </label>
-
-              <label class="setting-row" for="settings-save-mirrored">
-                <span class="setting-copy">
-                  <span class="setting-name">Save Mirrored Photos</span>
-                  <span class="setting-desc">Off by default — saves raw unmirrored selfie frames</span>
-                </span>
-                <span class="switch">
-                  <input id="settings-save-mirrored" class="switch-input" type="checkbox" aria-label="Save Mirrored Photos toggle">
-                  <span class="switch-track" aria-hidden="true">
-                    <span class="switch-thumb"></span>
-                  </span>
-                </span>
-              </label>
-
-              <div class="setting-row">
-                <span class="setting-copy">
-                  <span class="setting-name">Theme Mode</span>
-                  <span class="setting-desc">Switch between Bright Blue &amp; Dark Studio theme</span>
-                </span>
-                <div class="theme-segment" role="group" aria-label="Theme mode">
-                  <button type="button" class="theme-chip theme-chip--active" data-theme-choice="light">Light</button>
-                  <button type="button" class="theme-chip" data-theme-choice="dark">Dark</button>
+          <div class="settings-shell-card">
+            <aside class="settings-inner-rail" aria-label="Settings sections">
+              <div class="settings-profile-card">
+                <img src="icons/icon-192.png" alt="" class="settings-profile-avatar">
+                <div class="settings-profile-meta">
+                  <strong class="settings-profile-name">Smile Studio</strong>
+                  <span class="settings-profile-sub">Offline AI Session</span>
                 </div>
               </div>
-            </div>
 
-            <div class="settings-privacy-box">
-              <svg class="privacy-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path d="M10 2.8L16 5.2V9.6C16 13.4 13.4 16.5 10 17.5C6.6 16.5 4 13.4 4 9.6V5.2L10 2.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-                <path d="M7.5 10L9.3 11.8L12.8 8.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span>Your camera stream and captured photos stay 100% private and offline on your device.</span>
+              <div class="settings-tabs" role="tablist" aria-label="Settings categories">
+                <button type="button" class="settings-tab-btn settings-tab-btn--active" role="tab" aria-selected="true" data-settings-tab="general">General</button>
+                <button type="button" class="settings-tab-btn" role="tab" aria-selected="false" data-settings-tab="detection">Detection</button>
+                <button type="button" class="settings-tab-btn" role="tab" aria-selected="false" data-settings-tab="privacy">Privacy</button>
+                <button type="button" class="settings-tab-btn" role="tab" aria-selected="false" data-settings-tab="about">About</button>
+              </div>
+            </aside>
+
+            <div class="settings-main-col">
+              <div class="settings-header">
+                <div>
+                  <h2 id="settings-heading" class="settings-title">Settings</h2>
+                  <p class="settings-subtitle">Customize your experience</p>
+                </div>
+                <button type="button" class="secondary-pill-btn" data-view-target="camera">
+                  <span>Open Camera</span>
+                </button>
+              </div>
+
+              <!-- General & Detection Shared Controls -->
+              <div id="settings-pane-general" class="settings-list">
+                <div class="setting-row setting-row--slider">
+                  <div class="setting-slider-top">
+                    <label for="settings-sensitivity" class="setting-copy">
+                      <span class="setting-name">Detection Sensitivity</span>
+                      <span class="setting-desc">Adjust how easily smiles trigger capture.</span>
+                    </label>
+                    <span id="settings-sensitivity-value" class="setting-percent-val">80%</span>
+                  </div>
+                  <input id="settings-sensitivity" class="sensitivity-slider" type="range" min="20" max="100" step="5" value="80" aria-label="Detection sensitivity percentage">
+                </div>
+
+                <label class="setting-row" for="settings-auto-capture">
+                  <span class="setting-copy">
+                    <span class="setting-name">Auto Capture</span>
+                    <span class="setting-desc">Automatically capture when a smile is detected.</span>
+                  </span>
+                  <span class="switch">
+                    <input id="settings-auto-capture" class="switch-input" type="checkbox" checked aria-label="Auto Capture toggle">
+                    <span class="switch-track" aria-hidden="true">
+                      <span class="switch-thumb"></span>
+                    </span>
+                  </span>
+                </label>
+
+                <label class="setting-row" for="settings-shutter-sound">
+                  <span class="setting-copy">
+                    <span class="setting-name">Shutter Sound</span>
+                    <span class="setting-desc">Play synthesized Web Audio click on capture.</span>
+                  </span>
+                  <span class="switch">
+                    <input id="settings-shutter-sound" class="switch-input" type="checkbox" checked aria-label="Shutter Sound toggle">
+                    <span class="switch-track" aria-hidden="true">
+                      <span class="switch-thumb"></span>
+                    </span>
+                  </span>
+                </label>
+
+                <label class="setting-row" for="settings-save-mirrored">
+                  <span class="setting-copy">
+                    <span class="setting-name">Save Mirrored Photos</span>
+                    <span class="setting-desc">Off by default — saves natural unmirrored selfie frames.</span>
+                  </span>
+                  <span class="switch">
+                    <input id="settings-save-mirrored" class="switch-input" type="checkbox" aria-label="Save Mirrored Photos toggle">
+                    <span class="switch-track" aria-hidden="true">
+                      <span class="switch-thumb"></span>
+                    </span>
+                  </span>
+                </label>
+
+                <div class="setting-row">
+                  <span class="setting-copy">
+                    <span class="setting-name">Theme Mode</span>
+                    <span class="setting-desc">Choose Light, Dark, or match your System theme.</span>
+                  </span>
+                  <div class="theme-segment" role="group" aria-label="Theme mode">
+                    <button type="button" class="theme-chip theme-chip--active" data-theme-choice="light">Light</button>
+                    <button type="button" class="theme-chip" data-theme-choice="dark">Dark</button>
+                    <button type="button" class="theme-chip" data-theme-choice="system">System</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="settings-pane-detection" class="settings-info-pane" hidden>
+                <div class="setting-info-card">
+                  <h3>Detection Pipeline</h3>
+                  <p>Runs locally in parallel Web Workers using YuNet face localization, MobileFaceNet facial expression confidence, and OpenCV Haar Cascade validation.</p>
+                </div>
+                <div class="setting-info-card">
+                  <h3>Temporal Stability</h3>
+                  <p>Requires sustained natural smiles (~900 ms) plus a 3 second cooldown between captures to avoid blurry or accidental shots.</p>
+                </div>
+              </div>
+
+              <div id="settings-pane-privacy" class="settings-info-pane" hidden>
+                <div class="setting-info-card">
+                  <h3>Zero Cloud Uploads</h3>
+                  <p>Every frame stays inside your device memory. Photos remain in your current browser session until you download or delete them.</p>
+                </div>
+              </div>
+
+              <div id="settings-pane-about" class="settings-info-pane" hidden>
+                <div class="setting-info-card">
+                  <h3>Smile Detection Studio</h3>
+                  <p>Offline-first Progressive Web App built for fast, hands-free smile-triggered photography using local OpenCV.js and ONNX models.</p>
+                </div>
+              </div>
+
+              <div class="settings-privacy-box">
+                <svg class="privacy-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M10 2.8L16 5.2V9.6C16 13.4 13.4 16.5 10 17.5C6.6 16.5 4 13.4 4 9.6V5.2L10 2.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                  <path d="M7.5 10L9.3 11.8L12.8 8.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Your data is always private and secure.</span>
+              </div>
             </div>
           </div>
         </section>
@@ -616,17 +716,88 @@
     </div>
 
     <!-- =========================================================
+         PAGE 5: FULLSCREEN / SHORTSCREEN PHOTO VIEWER (Row 2 Card 2)
+         ========================================================= -->
+    <div id="photo-viewer-modal" class="photo-viewer-modal" role="dialog" aria-modal="true" aria-label="Full photo viewer" hidden>
+      <div class="viewer-topbar">
+        <span id="viewer-counter-text" class="viewer-counter-pill">1 / 1</span>
+
+        <div class="viewer-top-actions">
+          <button type="button" id="viewer-fullscreen-btn" class="viewer-icon-btn" aria-label="Toggle full screen" title="Full screen">
+            <svg id="viewer-fullscreen-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4 7.5V4H7.5M12.5 4H16V7.5M16 12.5V16H12.5M7.5 16H4V12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button type="button" id="viewer-close-btn" class="viewer-icon-btn" aria-label="Close photo viewer" title="Close (Esc)">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5.5 5.5L14.5 14.5M14.5 5.5L5.5 14.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="viewer-stage">
+        <button type="button" id="viewer-prev-btn" class="viewer-arrow-btn viewer-arrow-btn--prev" aria-label="Previous photo" title="Previous photo">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M12.5 5L7.5 10L12.5 15" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <img id="viewer-img" class="viewer-img" alt="Captured selfie detail">
+
+        <button type="button" id="viewer-next-btn" class="viewer-arrow-btn viewer-arrow-btn--next" aria-label="Next photo" title="Next photo">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M7.5 5L12.5 10L7.5 15" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="viewer-bottombar" role="toolbar" aria-label="Photo actions">
+        <button type="button" id="viewer-fav-btn" class="viewer-bar-btn" aria-pressed="false">
+          <span class="viewer-bar-glyph" aria-hidden="true">♡</span>
+          <span id="viewer-fav-label">Like</span>
+        </button>
+
+        <button type="button" id="viewer-download-btn" class="viewer-bar-btn">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 3.5V12.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M6.5 9.2L10 12.7L13.5 9.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M4 15.5H16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Download</span>
+        </button>
+
+        <button type="button" id="viewer-share-btn" class="viewer-bar-btn">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="14.5" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+            <circle cx="5.5" cy="10" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+            <circle cx="14.5" cy="14.5" r="2.2" stroke="currentColor" stroke-width="1.7"/>
+            <path d="M7.5 9L12.5 6.5M7.5 11L12.5 13.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+          <span>Share</span>
+        </button>
+
+        <button type="button" id="viewer-delete-btn" class="viewer-bar-btn viewer-bar-btn--danger">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M4.5 6H15.5M8 6V4.5H12V6M6.5 6L7.2 15.5H12.8L13.5 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span id="viewer-delete-label">Delete</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- =========================================================
          MOBILE BOTTOM NAVIGATION BAR (<= 768px)
          ========================================================= -->
     <nav class="mobile-bottom-nav" aria-label="Mobile page navigation">
-      <button type="button" class="mobile-nav-item" data-view-target="home">
+      <button type="button" class="mobile-nav-item mobile-nav-item--active" data-view-target="home">
         <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path d="M3.5 9.5L10 4L16.5 9.5V16C16.5 16.55 16.05 17 15.5 17H12V12.5H8V17H4.5C3.95 17 3.5 16.55 3.5 16V9.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
         </svg>
         <span>Home</span>
       </button>
 
-      <button type="button" class="mobile-nav-item mobile-nav-item--active" data-view-target="camera">
+      <button type="button" class="mobile-nav-item" data-view-target="camera">
         <svg class="nav-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
           <path d="M3 6.5C3 5.67 3.67 5 4.5 5H11.5C12.33 5 13 5.67 13 6.5V13.5C13 14.33 12.33 15 11.5 15H4.5C3.67 15 3 14.33 3 13.5V6.5Z" stroke="currentColor" stroke-width="1.7"/>
           <path d="M13 8.5L17 6.3V13.7L13 11.5V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
