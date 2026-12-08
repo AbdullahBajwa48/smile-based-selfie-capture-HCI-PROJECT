@@ -33,9 +33,18 @@ window.SPEC_SHEET = {
   yunetScoreThreshold: 0.72,
   yunetNmsThreshold: 0.30,
   yunetTopK: 5000,
-  minHappyProb: 0.38,
-  maxSurprisedProb: 0.16,
-  maxNegativeProb: 0.16,
+  // --- Smile decision (happy evidence + mouth geometry vs the person's own neutral face) ---
+  minHappyProb: 0.40,            // happy needed once the mouth has visibly changed
+  maxSurprisedProb: 0.30,        // open-mouth surprise rejection
+  maxNegativeProb: 0.25,
+  smileWidthGain: 1.12,          // mouth must be >=12% wider than the resting face ...
+  smileCornerLift: 0.10,         // ... or corners lifted >=10% toward the nose
+  baselineMinSamples: 8,         // tracker frames needed before a smile can be accepted
+  baselineRiseRate: 0.004,       // how slowly the resting baseline drifts up (per frame)
+  baselineFallRate: 0.3,         // how fast it snaps down to a narrower resting mouth
+  smileHysteresis: 0.08,         // looser limits once a smile is already accepted
+  smileMissResetCount: 4,        // consecutive non-smile frames before hold timer resets
+  debugSmile: false,             // true = log per-frame smile values to the console for tuning
   mouthWidthMin: 0.28,
   emaAlpha: 0.45,
 

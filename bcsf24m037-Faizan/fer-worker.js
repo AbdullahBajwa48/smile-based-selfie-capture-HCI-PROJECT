@@ -191,67 +191,42 @@ function computeSimilarityTransform(srcPts, dstPts) {
   return [a, -b, mdx - (a * msx - b * msy), b, a, mdy - (b * msx + a * msy)];
 }
 
-function analyzeBareTeethWithoutSmile(alignedBgrMat, grayOutMat) {
-  cv.cvtColor(alignedBgrMat, grayOutMat, cv.COLOR_BGR2GRAY);
-  const d = grayOutMat.data;
-  const W = 112;
+/**
+ * Per-session NEUTRAL baseline of mouth geometry (scale-invariant, measured in
+ * eye-distance units). Learned silently from frames the network is confident are
+ * neutral, so "mouth wider / corners lifted compared with this person's resting
+ * face" can separate a real smile from simply showing teeth.
+ */
+let neutralBase = null; // { w, n, count }
+let wasGenuine = false;
+let resetRunStartMs = 0;
 
-  let skinSum = 0;
-  let skinN = 0;
-  for (let y = 60; y <= 68; y += 1) {
-    const rowOff = y * W;
-    for (let x = 48; x <= 64; x += 1) {
-      skinSum += d[rowOff + x];
-      skinN += 1;
-    }
+function smileGeometry(mouthToEyeW, noseToMouth, spec) {
+  if (!neutralBase || neutralBase.count < (spec.baselineMinSamples || 8) || typeof mouthToEyeW !== 'number' || typeof noseToMouth !== 'number') {
+    return { known: false, ok: false, widthGain: null, lift: null };
   }
-  const skinMean = skinN > 0 ? skinSum / skinN : 128;
-  const brightThresh = skinMean * 1.12;
-
-  let brightTeethPx = 0;
-  let brightRows = 0;
-  for (let y = 85; y <= 101; y += 1) {
-    const rowOff = y * W;
-    let rowHasBright = false;
-    for (let x = 45; x <= 67; x += 1) {
-      if (d[rowOff + x] > brightThresh) {
-        brightTeethPx += 1;
-        rowHasBright = true;
-      }
-    }
-    if (rowHasBright) brightRows += 1;
-  }
-
-  const darkestY = (xStart, xEnd) => {
-    let minSum = Infinity;
-    let bestY = 92;
-    for (let y = 85; y <= 101; y += 1) {
-      const rowOff = y * W;
-      let s = 0;
-      for (let x = xStart; x <= xEnd; x += 1) s += d[rowOff + x];
-      if (s < minSum) {
-        minSum = s;
-        bestY = y;
-      }
-    }
-    return bestY;
-  };
-
-  const cornerLY = darkestY(40, 44);
-  const cornerRY = darkestY(68, 72);
-  const centerY = darkestY(53, 59);
-  const cornerLift = centerY - (cornerLY + cornerRY) * 0.5;
-
-  return (
-    (brightRows >= 13 && brightTeethPx >= 155 && cornerLift < 5.0) ||
-    (brightRows >= 15 && brightTeethPx >= 145 && cornerLift < 7.0)
-  );
+  const minGain = typeof spec.smileWidthGain === 'number' ? spec.smileWidthGain : 1.12;
+  const minLift = typeof spec.smileCornerLift === 'number' ? spec.smileCornerLift : 0.10;
+  const widthGain = mouthToEyeW / Math.max(1e-6, neutralBase.w);
+  const lift = (neutralBase.n - noseToMouth) / Math.max(1e-6, Math.abs(neutralBase.n));
+  return { known: true, ok: widthGain >= minGain || lift >= minLift, widthGain, lift };
 }
 
-function isGenuineSmile(probs, happyEmaVal, mouthWidthRatio, spec, mouthToEyeW = null, noseToMouth = null, bareTeeth = false) {
-  const minHappy = typeof spec.minHappyProb === 'number' ? spec.minHappyProb : 0.38;
-  const maxSurprised = typeof spec.maxSurprisedProb === 'number' ? spec.maxSurprisedProb : 0.16;
-  const maxNegative = typeof spec.maxNegativeProb === 'number' ? spec.maxNegativeProb : 0.16;
+/**
+ * Smile decision = MobileFaceNet "happy" evidence + mouth-geometry evidence.
+ *  - Showing teeth with a neutral/blank face: no widening / corner lift vs the
+ *    person's own neutral baseline -> rejected (fixes false captures).
+ *  - A full, toothy smile: widening + lift pass, and the old pixel "bare teeth"
+ *    veto and the over-tight surprised/negative limits no longer reject it
+ *    (fixes missed smiles).
+ *  - Hysteresis: once a smile is accepted, slightly looser limits keep it alive
+ *    so frame-to-frame jitter does not break the hold timer.
+ */
+function isGenuineSmile(probs, happyEmaVal, mouthWidthRatio, spec, mouthToEyeW = null, noseToMouth = null) {
+  const relax = wasGenuine ? (typeof spec.smileHysteresis === 'number' ? spec.smileHysteresis : 0.08) : 0;
+  const minHappy = (typeof spec.minHappyProb === 'number' ? spec.minHappyProb : 0.40) - relax;
+  const maxSurprised = typeof spec.maxSurprisedProb === 'number' ? spec.maxSurprisedProb : 0.30;
+  const maxNegative = typeof spec.maxNegativeProb === 'number' ? spec.maxNegativeProb : 0.25;
   const minMouthWidth = typeof spec.mouthWidthMin === 'number' ? spec.mouthWidthMin : 0.28;
 
   const angryProb = probs[0] || 0;
@@ -268,31 +243,32 @@ function isGenuineSmile(probs, happyEmaVal, mouthWidthRatio, spec, mouthToEyeW =
     if (probs[i] > probs[topIdx]) topIdx = i;
   }
   const topName = EXPRESSIONS[topIdx] || 'unknown';
+  const geom = smileGeometry(mouthToEyeW, noseToMouth, spec);
+  const out = (genuine, feedback) => ({ genuine, feedback, happyProb, surprisedProb, topName, geom });
 
-  if (bareTeeth) {
-    return { genuine: false, feedback: 'Smile naturally — don\'t just show teeth', happyProb: 0, surprisedProb };
+  if (mouthWidthRatio < minMouthWidth) return out(false, 'Smile wider — stretch mouth corners');
+  if (surprisedProb >= maxSurprised || surprisedProb > happyProb * 0.5) return out(false, 'Mouth open — not a smile');
+  if (negativeProb >= maxNegative || happyProb < negativeProb * 2 || angryProb + disgustProb >= 0.15) {
+    return out(false, 'Relax & smile naturally');
   }
-  if (mouthWidthRatio < minMouthWidth) {
-    return { genuine: false, feedback: 'Smile wider — stretch mouth corners', happyProb, surprisedProb };
+
+  // No neutral baseline yet (face just appeared / person already grinning): never capture.
+  if (!geom.known) return out(false, 'Face locked — smile naturally');
+  // Mouth did not widen / corners did not lift versus the resting face = just showing teeth.
+  if (!geom.ok) {
+    return out(false, happyProb >= 0.30 ? 'Smile naturally — don\'t just show teeth' : 'Face locked — smile naturally');
   }
-  if (surprisedProb >= maxSurprised || topName === 'surprised') {
-    return { genuine: false, feedback: 'Mouth open — not a smile', happyProb, surprisedProb };
+
+  const needHappy = minHappy;
+  const needEma = Math.max(0.25, needHappy - 0.08);
+  const happyIsTop = topIdx === HAPPY_ID;
+  const gentleNeutralTop = topName === 'neutral' && geom.known && geom.ok && happyProb >= needHappy && happyProb >= neutralProb * 0.8;
+  if (!happyIsTop && !gentleNeutralTop) return out(false, 'Smile naturally to capture');
+
+  if (happyProb < needHappy || happyEmaVal < needEma) {
+    return out(false, topName === 'neutral' ? 'Face locked — smile naturally' : 'Smile a bit more');
   }
-  if (negativeProb >= maxNegative || angryProb + disgustProb >= 0.10 || happyProb <= negativeProb * 2.5) {
-    return { genuine: false, feedback: 'Relax & smile naturally', happyProb, surprisedProb };
-  }
-  if (topIdx !== HAPPY_ID && !(topName === 'neutral' && happyProb >= minHappy && happyProb >= neutralProb * 0.72)) {
-    return { genuine: false, feedback: 'Smile naturally to capture', happyProb, surprisedProb };
-  }
-  if (happyProb < minHappy || happyEmaVal < Math.max(0.26, minHappy - 0.08)) {
-    return {
-      genuine: false,
-      feedback: topName === 'neutral' ? 'Face locked — smile naturally' : 'Smile a bit more',
-      happyProb,
-      surprisedProb,
-    };
-  }
-  return { genuine: true, feedback: 'Smile confirmed — hold', happyProb, surprisedProb };
+  return out(true, 'Smile confirmed — hold');
 }
 
 function classifyExpression(msg) {
@@ -301,6 +277,8 @@ function classifyExpression(msg) {
     return;
   }
   const { buffer, width: w, height: h, landmarks, mouthWidthRatio, mouthToEyeW, noseToMouth, epoch = 0, spec } = msg;
+  resetRunStartMs = 0;
+  neutralBase = msg.geomBase || null;
   ensureMats(w, h);
   srcMat.data.set(new Uint8ClampedArray(buffer));
   cv.cvtColor(srcMat, bgrMat, cv.COLOR_RGBA2BGR);
@@ -346,11 +324,16 @@ function classifyExpression(msg) {
     outMat = ferNet.forward();
 
     const probs = softmax(outMat.data32F);
-    const bareTeeth = analyzeBareTeethWithoutSmile(alignedMat, alignedGrayMat);
     const alpha = typeof spec.emaAlpha === 'number' ? spec.emaAlpha : 0.45;
-    const happyProb = bareTeeth ? 0 : (probs[HAPPY_ID] || 0);
-    happyEma = bareTeeth ? 0 : happyEma === 0 ? happyProb : alpha * happyProb + (1 - alpha) * happyEma;
-    const decision = isGenuineSmile(probs, happyEma, mouthWidthRatio, spec, mouthToEyeW, noseToMouth, bareTeeth);
+    const happyProb = probs[HAPPY_ID] || 0;
+    happyEma = happyEma === 0 ? happyProb : alpha * happyProb + (1 - alpha) * happyEma;
+    const decision = isGenuineSmile(probs, happyEma, mouthWidthRatio, spec, mouthToEyeW, noseToMouth);
+    wasGenuine = decision.genuine;
+    if (spec.debugSmile) {
+      console.debug('[smile]', decision.genuine, decision.topName, 'happy', happyProb.toFixed(2), 'ema', happyEma.toFixed(2),
+        'surp', (probs[SURPRISED_ID] || 0).toFixed(2), 'geom', decision.geom && decision.geom.known
+          ? `gain ${decision.geom.widthGain.toFixed(2)} lift ${decision.geom.lift.toFixed(2)}` : 'no-baseline');
+    }
 
     self.postMessage({
       type: 'fer-result',
@@ -376,6 +359,7 @@ self.addEventListener('message', (event) => {
     initFerModel();
   } else if (data.type === 'reset') {
     happyEma = 0;
+    wasGenuine = false;
   } else if (data.type === 'classify') {
     try {
       classifyExpression(data);

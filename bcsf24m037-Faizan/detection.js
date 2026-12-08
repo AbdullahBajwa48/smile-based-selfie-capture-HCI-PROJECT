@@ -103,6 +103,11 @@
   let lastProcW = 0;
   let lastProcH = 0;
   let workerNoFaceCounter = 0;
+  // Neutral mouth-geometry baseline tracked on EVERY tracker frame (lower envelope:
+  // drops fast to the narrowest/lowest mouth seen, rises very slowly).
+  let geomBase = null; // { w, n, count }
+  let geomSmooth = null; // { w, n }
+  let geomLostSinceMs = 0;
 
   let overlayRafId = null;
   let overlayTarget = null;
@@ -675,7 +680,7 @@
       isSmileLocked = false;
       consecutiveSmileMisses += 1;
       if (useHoldTimer) {
-        if (consecutiveSmileMisses >= 3) {
+        if (consecutiveSmileMisses >= (spec.smileMissResetCount || 3)) {
           // 3+ consecutive negative frames reset hold so momentary jitter doesn't break a genuine smile
           smileHoldElapsedMs = 0;
         } else {
@@ -1789,6 +1794,33 @@
       : spec.detectionIntervalMs;
     lastTickTimeMs = now;
 
+    // Track the person's neutral mouth geometry on every frame (no FER needed).
+    if (data.bestFace && typeof data.mouthToEyeW === 'number' && typeof data.noseToMouth === 'number') {
+      geomLostSinceMs = 0;
+      if (!geomSmooth) {
+        geomSmooth = { w: data.mouthToEyeW, n: data.noseToMouth };
+      } else {
+        geomSmooth.w = geomSmooth.w * 0.6 + data.mouthToEyeW * 0.4;
+        geomSmooth.n = geomSmooth.n * 0.6 + data.noseToMouth * 0.4;
+      }
+      const rise = typeof spec.baselineRiseRate === 'number' ? spec.baselineRiseRate : 0.004;
+      const fall = typeof spec.baselineFallRate === 'number' ? spec.baselineFallRate : 0.3;
+      if (!geomBase) {
+        geomBase = { w: geomSmooth.w, n: geomSmooth.n, count: 1 };
+      } else {
+        geomBase.count += 1;
+        // mouth width: baseline = narrowest resting width; nose-mouth distance: baseline = largest
+        geomBase.w += (geomSmooth.w - geomBase.w) * (geomSmooth.w < geomBase.w ? fall : rise);
+        geomBase.n += (geomSmooth.n - geomBase.n) * (geomSmooth.n > geomBase.n ? fall : rise);
+      }
+    } else {
+      if (!geomLostSinceMs) geomLostSinceMs = now;
+      if (now - geomLostSinceMs > 1000) {
+        geomBase = null;
+        geomSmooth = null;
+      }
+    }
+
     const inCooldown = now < cooldownUntilMs;
     const minMouthWidth = typeof spec.mouthWidthMin === 'number' ? spec.mouthWidthMin : 0.28;
     const ferWorker = window.SmileCaptureCascades?.getFerWorker?.();
@@ -1826,6 +1858,7 @@
           mouthWidthRatio: data.mouthWidthRatio,
           mouthToEyeW: data.mouthToEyeW,
           noseToMouth: data.noseToMouth,
+          geomBase: geomBase ? { w: geomBase.w, n: geomBase.n, count: geomBase.count } : null,
           epoch: ferEpoch,
           spec: {
             minHappyProb: spec.minHappyProb,
@@ -1833,6 +1866,11 @@
             maxNegativeProb: spec.maxNegativeProb,
             mouthWidthMin: spec.mouthWidthMin,
             emaAlpha: spec.emaAlpha,
+            baselineMinSamples: spec.baselineMinSamples,
+            smileWidthGain: spec.smileWidthGain,
+            smileCornerLift: spec.smileCornerLift,
+            smileHysteresis: spec.smileHysteresis,
+            debugSmile: spec.debugSmile,
           },
         },
         [ferCopy.buffer]
@@ -2021,6 +2059,9 @@
     }
 
     resetFerState();
+    geomBase = null;
+    geomSmooth = null;
+    geomLostSinceMs = 0;
     smileFrameCount = 0;
     smileHoldElapsedMs = 0;
     happyEma = 0;
