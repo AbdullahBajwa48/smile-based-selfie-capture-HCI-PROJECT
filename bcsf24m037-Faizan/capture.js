@@ -26,6 +26,11 @@
   let gallerySearchInputEl = null;
   let galleryFilterSelectEl = null;
   let galleryPaginationEl = null;
+  let gallerySelectBtn = null;
+  let galleryBulkBarEl = null;
+  let gallerySelectedCountEl = null;
+  let gallerySelectAllBtn = null;
+  let galleryDeleteSelectedBtn = null;
   let downloadBtn = null;
   let deleteSelectedBtn = null;
   let deleteSelectedLabelEl = null;
@@ -34,9 +39,15 @@
   let photoNavControlsEl = null;
   let prevPhotoBtn = null;
   let nextPhotoBtn = null;
-  let undoBtn = null;
   let retakeBtn = null;
   let viewGalleryBtn = null;
+
+  // Confirm Delete Modal Elements (First-click Permanent Delete Dialog)
+  let confirmDeleteModalEl = null;
+  let confirmDeleteTitleEl = null;
+  let confirmDeleteDescEl = null;
+  let confirmDeleteCancelBtn = null;
+  let confirmDeleteOkBtn = null;
 
   // Page 3 Result Elements
   let resultPhotoImgEl = null;
@@ -78,15 +89,15 @@
   // Session-only gallery state (newest photo inserted at index 0)
   let captures = [];
   let selectedId = null;
+  let isSelectMode = false;
+  const selectedIds = new Set();
+  let pendingConfirmIds = [];
   let isViewingSelectedPhoto = false;
   let isViewerOpen = false;
   let isViewerShortscreen = false;
   let searchQuery = '';
   let filterMode = 'all';
   let currentPage = 1;
-  let lastDeleted = null; // { item, index, previousSelectedId }
-  let pendingDeleteId = null;
-  let pendingDeleteTimerId = null;
   let nextPhotoId = 1;
 
   // Automatic capture state & cooldown
@@ -211,10 +222,9 @@
   }
 
   function clearPendingDeleteConfirm() {
-    pendingDeleteId = null;
-    if (pendingDeleteTimerId !== null) {
-      window.clearTimeout(pendingDeleteTimerId);
-      pendingDeleteTimerId = null;
+    pendingConfirmIds = [];
+    if (confirmDeleteModalEl) {
+      confirmDeleteModalEl.hidden = true;
     }
   }
 
@@ -278,10 +288,9 @@
       if (glyphEl) glyphEl.textContent = fav ? '♥' : '♡';
     }
     if (resultDeleteBtn) {
-      const isArmed = pendingDeleteId === selected.id;
-      resultDeleteBtn.classList.toggle('action-btn--danger-armed', isArmed);
+      resultDeleteBtn.classList.remove('action-btn--danger-armed');
       if (resultDeleteLabelEl) {
-        resultDeleteLabelEl.textContent = isArmed ? 'Confirm?' : 'Delete';
+        resultDeleteLabelEl.textContent = 'Delete';
       }
     }
   }
@@ -323,10 +332,9 @@
       if (viewerFavLabelEl) viewerFavLabelEl.textContent = fav ? 'Liked' : 'Like';
     }
     if (viewerDeleteBtn) {
-      const isArmed = pendingDeleteId === selected.id;
-      viewerDeleteBtn.classList.toggle('action-btn--danger-armed', isArmed);
+      viewerDeleteBtn.classList.remove('action-btn--danger-armed');
       if (viewerDeleteLabelEl) {
-        viewerDeleteLabelEl.textContent = isArmed ? 'Confirm?' : 'Delete';
+        viewerDeleteLabelEl.textContent = 'Delete';
       }
     }
   }
@@ -346,9 +354,50 @@
   function updateActionButtons() {
     const hasPhotos = captures.length > 0;
     const selected = getSelectedCapture();
+    const validIds = new Set(captures.map((c) => c.id));
+    for (const id of [...selectedIds]) {
+      if (!validIds.has(id)) selectedIds.delete(id);
+    }
+    if (!hasPhotos) {
+      isSelectMode = false;
+      selectedIds.clear();
+    }
+
+    if (gallerySectionEl) {
+      gallerySectionEl.classList.toggle('is-selecting', isSelectMode);
+    }
 
     if (galleryCountEl) {
       galleryCountEl.textContent = `${captures.length} ${captures.length === 1 ? 'photo' : 'photos'}`;
+    }
+
+    if (gallerySelectBtn) {
+      gallerySelectBtn.disabled = !hasPhotos;
+      gallerySelectBtn.setAttribute('aria-pressed', String(isSelectMode));
+      const labelSpan = gallerySelectBtn.querySelector('span');
+      if (labelSpan) labelSpan.textContent = isSelectMode ? 'Done' : 'Select';
+    }
+
+    if (galleryBulkBarEl) {
+      galleryBulkBarEl.hidden = !isSelectMode;
+    }
+
+    if (gallerySelectedCountEl) {
+      gallerySelectedCountEl.textContent = `${selectedIds.size} selected`;
+    }
+
+    if (gallerySelectAllBtn) {
+      const filtered = getFilteredCaptures();
+      const allFilteredSelected =
+        filtered.length > 0 && filtered.every((item) => selectedIds.has(item.id));
+      gallerySelectAllBtn.disabled = filtered.length === 0;
+      gallerySelectAllBtn.textContent = allFilteredSelected ? 'Deselect All' : 'Select All';
+    }
+
+    if (galleryDeleteSelectedBtn) {
+      galleryDeleteSelectedBtn.disabled = selectedIds.size === 0;
+      galleryDeleteSelectedBtn.textContent =
+        selectedIds.size > 0 ? `Delete Selected (${selectedIds.size})` : 'Delete Selected';
     }
 
     if (downloadBtn) {
@@ -356,18 +405,11 @@
     }
 
     if (deleteSelectedBtn) {
-      const isArmed = Boolean(selected && pendingDeleteId === selected.id);
       deleteSelectedBtn.disabled = !selected;
-      deleteSelectedBtn.classList.toggle('action-btn--danger-armed', isArmed);
+      deleteSelectedBtn.classList.remove('action-btn--danger-armed');
       if (deleteSelectedLabelEl) {
-        deleteSelectedLabelEl.textContent = isArmed ? 'Confirm Delete' : 'Delete';
+        deleteSelectedLabelEl.textContent = 'Delete';
       }
-    }
-
-    if (undoBtn) {
-      const canUndo = Boolean(lastDeleted);
-      undoBtn.disabled = !canUndo;
-      undoBtn.classList.toggle('undo-btn--available', canUndo);
     }
 
     if (viewGalleryBtn) {
@@ -463,10 +505,12 @@
 
     pageItems.forEach((item) => {
       const isSelected = item.id === selectedId;
-      const isArmedForDelete = item.id === pendingDeleteId;
+      const isMultiSelected = selectedIds.has(item.id);
 
       const card = document.createElement('article');
-      card.className = `thumb-card${isSelected ? ' thumb-card--selected' : ''}`;
+      card.className = `thumb-card${isSelected ? ' thumb-card--selected' : ''}${
+        isMultiSelected ? ' thumb-card--multi-selected' : ''
+      }`;
       card.setAttribute('role', 'listitem');
       card.dataset.captureId = String(item.id);
 
@@ -475,10 +519,16 @@
       selectBtn.className = 'thumb-select-btn';
       selectBtn.setAttribute(
         'aria-label',
-        `Open selfie from ${item.timeLabel} (${item.smileScore}% smile score${item.isFavorite ? ', favourited' : ''})`
+        isSelectMode
+          ? `${isMultiSelected ? 'Deselect' : 'Select'} selfie from ${item.timeLabel}`
+          : `Open selfie from ${item.timeLabel} (${item.smileScore}% smile score${item.isFavorite ? ', favourited' : ''})`
       );
       selectBtn.addEventListener('click', () => {
-        openPhotoViewer(item.id);
+        if (isSelectMode) {
+          toggleMultiSelectCapture(item.id);
+        } else {
+          openPhotoViewer(item.id);
+        }
       });
 
       const visual = document.createElement('div');
@@ -514,21 +564,31 @@
 
       selectBtn.appendChild(visual);
 
+      // Multi-select checkbox (always active on hover or in Select mode)
+      const checkBtn = document.createElement('button');
+      checkBtn.type = 'button';
+      checkBtn.className = 'thumb-check-btn';
+      checkBtn.setAttribute('role', 'checkbox');
+      checkBtn.setAttribute('aria-checked', String(isMultiSelected));
+      checkBtn.setAttribute('aria-label', `Select photo from ${item.timeLabel}`);
+      checkBtn.textContent = isMultiSelected ? '✓' : '';
+      checkBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        if (!isSelectMode) isSelectMode = true;
+        toggleMultiSelectCapture(item.id);
+      });
+
+      // Single-click delete button -> immediately opens permanent confirmation dialog
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = `thumb-delete-btn${isArmedForDelete ? ' thumb-delete-btn--armed' : ''}`;
-      delBtn.setAttribute(
-        'aria-label',
-        isArmedForDelete
-          ? `Confirm delete capture from ${item.timeLabel}`
-          : `Delete capture from ${item.timeLabel}`
-      );
-      delBtn.title = isArmedForDelete ? 'Click again to confirm deletion' : 'Delete capture';
+      delBtn.className = 'thumb-delete-btn';
+      delBtn.setAttribute('aria-label', `Delete capture from ${item.timeLabel}`);
+      delBtn.title = 'Delete photo permanently';
 
       const delVisual = document.createElement('span');
       delVisual.className = 'thumb-delete-visual';
       delVisual.setAttribute('aria-hidden', 'true');
-      delVisual.textContent = isArmedForDelete ? '!' : '×';
+      delVisual.textContent = '×';
       delBtn.appendChild(delVisual);
 
       delBtn.addEventListener('click', (event) => {
@@ -537,6 +597,7 @@
       });
 
       card.appendChild(selectBtn);
+      card.appendChild(checkBtn);
       card.appendChild(delBtn);
       galleryStripEl.appendChild(card);
     });
@@ -886,58 +947,100 @@
     openPhotoViewer(selectedId);
   }
 
-  function requestDeleteSelected() {
-    const selected = getSelectedCapture();
-    if (!selected) {
-      notifyFeedback('no-selection', 'Select or capture a photo first.');
-      return;
+  function toggleSelectMode(force) {
+    if (captures.length === 0) {
+      isSelectMode = false;
+      selectedIds.clear();
+    } else {
+      isSelectMode = typeof force === 'boolean' ? force : !isSelectMode;
+      if (!isSelectMode) {
+        selectedIds.clear();
+      }
     }
-    requestDeleteCapture(selected.id);
+    renderGallery();
   }
 
-  function requestDeleteCapture(id) {
-    const index = captures.findIndex((item) => item.id === id);
-    if (index === -1) return;
+  function toggleMultiSelectCapture(id) {
+    if (!captures.some((item) => item.id === id)) return;
+    if (selectedIds.has(id)) {
+      selectedIds.delete(id);
+    } else {
+      selectedIds.add(id);
+    }
+    renderGallery();
+  }
 
-    if (pendingDeleteId !== id) {
-      clearPendingDeleteConfirm();
-      pendingDeleteId = id;
-      renderGallery();
-      notifyFeedback('confirm-delete', 'Press Delete again within 3 seconds to confirm removal.');
+  function toggleSelectAllFiltered() {
+    const filtered = getFilteredCaptures();
+    if (filtered.length === 0) return;
+    const allSelected = filtered.every((item) => selectedIds.has(item.id));
+    if (allSelected) {
+      filtered.forEach((item) => selectedIds.delete(item.id));
+    } else {
+      filtered.forEach((item) => selectedIds.add(item.id));
+    }
+    renderGallery();
+  }
 
-      pendingDeleteTimerId = window.setTimeout(() => {
-        if (pendingDeleteId === id) {
-          pendingDeleteId = null;
-          pendingDeleteTimerId = null;
-          renderGallery();
-        }
-      }, 3000);
+  function openConfirmDeleteDialog(ids) {
+    const validIds = (Array.isArray(ids) ? ids : [ids]).filter((id) =>
+      captures.some((item) => item.id === id)
+    );
+    if (validIds.length === 0) {
+      notifyFeedback('no-selection', 'Select at least one photo to delete.');
       return;
     }
 
-    deleteCaptureConfirmed(id);
+    pendingConfirmIds = validIds;
+    const count = validIds.length;
+    if (confirmDeleteTitleEl) {
+      confirmDeleteTitleEl.textContent =
+        count === 1 ? 'Delete Photo?' : `Delete ${count} Photos?`;
+    }
+    if (confirmDeleteDescEl) {
+      confirmDeleteDescEl.textContent =
+        count === 1
+          ? 'Are you sure you want to permanently delete this photo? This action cannot be undone.'
+          : `Are you sure you want to permanently delete these ${count} selected photos? This action cannot be undone.`;
+    }
+    if (confirmDeleteModalEl) {
+      confirmDeleteModalEl.hidden = false;
+      confirmDeleteCancelBtn?.focus?.();
+    } else {
+      // Headless fallback if modal DOM not wired
+      confirmDeletePending();
+    }
   }
 
-  function deleteCaptureConfirmed(id) {
-    const index = captures.findIndex((item) => item.id === id);
-    if (index === -1) return;
+  function cancelDeleteDialog() {
+    clearPendingDeleteConfirm();
+  }
 
+  function confirmDeletePending() {
+    if (!pendingConfirmIds.length) return;
+    const idsToRemove = new Set(pendingConfirmIds);
     clearPendingDeleteConfirm();
 
-    if (lastDeleted?.item) {
-      revokeItemUrl(lastDeleted.item);
+    const kept = [];
+    let removedCount = 0;
+    captures.forEach((item) => {
+      if (idsToRemove.has(item.id)) {
+        revokeItemUrl(item);
+        selectedIds.delete(item.id);
+        removedCount += 1;
+      } else {
+        kept.push(item);
+      }
+    });
+
+    if (removedCount === 0) return;
+    captures = kept;
+
+    if (selectedIds.size === 0 && captures.length === 0) {
+      isSelectMode = false;
     }
 
-    const [removed] = captures.splice(index, 1);
-    const previousSelectedId = selectedId;
-
-    lastDeleted = {
-      item: removed,
-      index,
-      previousSelectedId,
-    };
-
-    if (selectedId === removed.id) {
+    if (selectedId && idsToRemove.has(selectedId)) {
       selectedId = captures[0]?.id ?? null;
       if (!selectedId) {
         isViewingSelectedPhoto = false;
@@ -946,22 +1049,34 @@
     }
 
     renderGallery();
-    notifyFeedback('deleted', 'Photo removed. Click Undo in Gallery to restore.');
+    notifyFeedback(
+      'deleted',
+      removedCount === 1
+        ? 'Photo permanently deleted.'
+        : `${removedCount} photos permanently deleted.`,
+      { count: removedCount }
+    );
   }
 
-  function undoDelete() {
-    if (!lastDeleted) return;
+  function requestDeleteSelected() {
+    if (isSelectMode && selectedIds.size > 0) {
+      openConfirmDeleteDialog([...selectedIds]);
+      return;
+    }
+    const selected = getSelectedCapture();
+    if (!selected) {
+      notifyFeedback('no-selection', 'Select or capture a photo first.');
+      return;
+    }
+    openConfirmDeleteDialog([selected.id]);
+  }
 
-    const { item, index } = lastDeleted;
-    lastDeleted = null;
-    clearPendingDeleteConfirm();
+  function requestDeleteCapture(id) {
+    openConfirmDeleteDialog([id]);
+  }
 
-    const targetIndex = Math.max(0, Math.min(index, captures.length));
-    captures.splice(targetIndex, 0, item);
-    selectedId = item.id;
-
-    renderGallery();
-    notifyFeedback('restored', 'Deleted photo restored to gallery.');
+  function requestDeleteMultiple(ids) {
+    openConfirmDeleteDialog(ids);
   }
 
   function downloadSelected() {
@@ -998,14 +1113,11 @@
     clearPendingDeleteConfirm();
     captures.forEach(revokeItemUrl);
     captures = [];
+    selectedIds.clear();
+    isSelectMode = false;
     selectedId = null;
     isViewingSelectedPhoto = false;
     isViewerOpen = false;
-
-    if (lastDeleted?.item) {
-      revokeItemUrl(lastDeleted.item);
-      lastDeleted = null;
-    }
 
     if (audioCtx && typeof audioCtx.close === 'function') {
       audioCtx.close().catch(() => {});
@@ -1029,6 +1141,11 @@
     gallerySearchInputEl = options.gallerySearchInput || null;
     galleryFilterSelectEl = options.galleryFilterSelect || null;
     galleryPaginationEl = options.galleryPagination || null;
+    gallerySelectBtn = options.gallerySelectBtn || null;
+    galleryBulkBarEl = options.galleryBulkBar || null;
+    gallerySelectedCountEl = options.gallerySelectedCount || null;
+    gallerySelectAllBtn = options.gallerySelectAllBtn || null;
+    galleryDeleteSelectedBtn = options.galleryDeleteSelectedBtn || null;
 
     downloadBtn = options.downloadBtn || null;
     deleteSelectedBtn = options.deleteSelectedBtn || null;
@@ -1038,9 +1155,14 @@
     photoNavControlsEl = options.photoNavControls || null;
     prevPhotoBtn = options.prevPhotoBtn || null;
     nextPhotoBtn = options.nextPhotoBtn || null;
-    undoBtn = options.undoBtn || null;
     retakeBtn = options.retakeBtn || null;
     viewGalleryBtn = options.viewGalleryBtn || null;
+
+    confirmDeleteModalEl = options.confirmDeleteModal || null;
+    confirmDeleteTitleEl = options.confirmDeleteTitle || null;
+    confirmDeleteDescEl = options.confirmDeleteDesc || null;
+    confirmDeleteCancelBtn = options.confirmDeleteCancelBtn || null;
+    confirmDeleteOkBtn = options.confirmDeleteOkBtn || null;
 
     resultPhotoImgEl = options.resultPhotoImg || null;
     resultScoreValueEl = options.resultScoreValue || null;
@@ -1123,18 +1245,24 @@
     viewGallery,
     requestDeleteCapture,
     requestDeleteSelected,
-    undoDelete,
+    requestDeleteMultiple,
+    confirmDeletePending,
+    cancelDeleteDialog,
+    toggleSelectMode,
+    toggleMultiSelectCapture,
+    toggleSelectAllFiltered,
     downloadSelected,
     setAutoSmileEnabled,
     getState: () => ({
       count: captures.length,
       selectedId,
+      isSelectMode,
+      selectedIds: [...selectedIds],
+      pendingConfirmCount: pendingConfirmIds.length,
       isViewingSelectedPhoto: isViewerOpen || isViewingSelectedPhoto,
       isViewerOpen,
-      canUndo: Boolean(lastDeleted),
       autoSmileEnabled,
       isMuted,
-      pendingDeleteId,
       lastTriggerReason,
       captures: captures.map((c) => ({
         id: c.id,

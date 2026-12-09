@@ -2564,3 +2564,176 @@ button {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* --------------------------------------------------------------------------
+   13. MULTI-SELECT GALLERY BAR, CHECKBOXES & PERMANENT DELETE MODAL
+   -------------------------------------------------------------------------- */
+.gallery-select-btn {
+  min-height: 40px;
+  padding: 0 14px;
+}
+
+.gallery-select-btn[aria-pressed="true"] {
+  background-color: var(--color-blue-soft);
+  border-color: var(--color-blue);
+  color: var(--color-blue);
+}
+
+.gallery-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-blue-soft);
+  border: 1px solid rgba(22, 100, 235, 0.28);
+}
+
+.gallery-bulk-bar[hidden],
+.confirm-delete-modal[hidden] {
+  display: none !important;
+}
+
+.gallery-selected-count {
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.gallery-bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gallery-bulk-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: var(--fs-label);
+}
+
+.danger-pill-btn {
+  min-height: 40px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 0;
+  background-color: #DC2626;
+  color: var(--color-white);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: var(--fs-body);
+  font-weight: 600;
+  transition: background-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.danger-pill-btn:hover:not(:disabled) {
+  background-color: #B91C1C;
+}
+
+.danger-pill-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.thumb-check-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  background-color: rgba(13, 36, 77, 0.55);
+  color: var(--color-white);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  opacity: 0;
+  transition: opacity var(--transition-fast), background-color var(--transition-fast);
+}
+
+.thumb-card:hover .thumb-check-btn,
+.thumb-check-btn[aria-checked="true"],
+.gallery-board.is-selecting .thumb-check-btn {
+  opacity: 1;
+}
+
+.thumb-check-btn[aria-checked="true"] {
+  background-color: var(--color-blue);
+  border-color: var(--color-white);
+}
+
+.thumb-card--multi-selected {
+  border-color: var(--color-blue);
+  box-shadow: 0 0 0 3px rgba(22, 100, 235, 0.24);
+}
+
+.gallery-board.is-selecting .thumb-delete-btn {
+  display: none;
+}
+
+.confirm-delete-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  background-color: rgba(7, 14, 28, 0.68);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+}
+
+.confirm-delete-dialog {
+  width: min(100%, 400px);
+  background-color: var(--color-panel);
+  color: var(--color-text);
+  border: 1px solid var(--color-surface-2);
+  border-radius: 20px;
+  padding: 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.4);
+}
+
+.confirm-delete-icon {
+  width: 50px;
+  height: 50px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-error-bg);
+  color: #DC2626;
+  display: grid;
+  place-items: center;
+}
+
+.confirm-delete-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.confirm-delete-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.confirm-delete-desc {
+  font-size: var(--fs-label);
+  color: var(--color-muted);
+}
+
+.confirm-delete-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 6px;
+}

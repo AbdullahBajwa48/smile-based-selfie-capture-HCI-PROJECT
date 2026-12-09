@@ -34,7 +34,7 @@ window.SPEC_SHEET = {
   yunetNmsThreshold: 0.30,
   yunetTopK: 5000,
   // --- Smile decision (happy evidence + mouth geometry vs the person's own neutral face) ---
-  minHappyProb: 0.40,            // happy needed once the mouth has visibly changed
+  minHappyProb: 0.70,            // start 3s capture timer once smile confidence reaches ~70%
   maxSurprisedProb: 0.30,        // open-mouth surprise rejection
   maxNegativeProb: 0.25,
   smileWidthGain: 1.12,          // mouth must be >=12% wider than the resting face ...
@@ -43,14 +43,14 @@ window.SPEC_SHEET = {
   baselineRiseRate: 0.004,       // how slowly the resting baseline drifts up (per frame)
   baselineFallRate: 0.3,         // how fast it snaps down to a narrower resting mouth
   smileHysteresis: 0.08,         // looser limits once a smile is already accepted
-  smileMissResetCount: 4,        // consecutive non-smile frames before hold timer resets
+  smileMissResetCount: 5,        // consecutive non-smile frames before hold timer resets
   debugSmile: false,             // true = log per-frame smile values to the console for tuning
   mouthWidthMin: 0.28,
-  emaAlpha: 0.45,
+  emaAlpha: 0.55,
 
   smileRoiCanonicalWidth: 240,
   smileRoiLocalEqualize: true,
-  smileHoldMs: 650,
+  smileHoldMs: 3000,
   smileHoldDecayMs: 90,
   consecutiveSmileFrames: 6,
   frameDecay: 1,
@@ -111,7 +111,17 @@ window.SPEC_SHEET = {
   const gallerySectionEl = document.getElementById('gallery-section');
   const galleryStripEl = document.getElementById('gallery-strip');
   const galleryCountEl = document.getElementById('gallery-count');
-  const undoBtn = document.getElementById('undo-btn');
+  const gallerySelectBtn = document.getElementById('gallery-select-btn');
+  const galleryBulkBarEl = document.getElementById('gallery-bulk-bar');
+  const gallerySelectedCountEl = document.getElementById('gallery-selected-count');
+  const gallerySelectAllBtn = document.getElementById('gallery-select-all-btn');
+  const galleryDeleteSelectedBtn = document.getElementById('gallery-delete-selected-btn');
+
+  const confirmDeleteModalEl = document.getElementById('confirm-delete-modal');
+  const confirmDeleteTitleEl = document.getElementById('confirm-delete-title');
+  const confirmDeleteDescEl = document.getElementById('confirm-delete-desc');
+  const confirmDeleteCancelBtn = document.getElementById('confirm-delete-cancel-btn');
+  const confirmDeleteOkBtn = document.getElementById('confirm-delete-ok-btn');
 
   const headerStatusDotEl = document.getElementById('header-status-dot');
   const headerStatusTextEl = document.getElementById('header-status-text');
@@ -828,14 +838,25 @@ window.SPEC_SHEET = {
       }
 
       case STATES.SMILE_DETECTED: {
-        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Hold smile...', 'smile');
+        const remainingSec =
+          requiredHoldMs > 0
+            ? Math.max(0, (requiredHoldMs - smileHoldElapsedMs) / 1000).toFixed(1)
+            : null;
+        updatePill(
+          previewStatusPillEl,
+          'state-pill--face-detected',
+          autoOn && remainingSec !== null ? `Hold ${remainingSec}s` : 'Hold smile...',
+          'smile'
+        );
         updateFaceGuideVisual('smiling');
         const progressLabel =
           requiredHoldMs > 0
             ? `${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s`
             : `${smileFrameCount} / ${requiredFrames}`;
         const msg = autoOn
-          ? `Hold your smile... (${progressLabel})`
+          ? remainingSec !== null
+            ? `Smiling (${latestSmileScore}%) · Capturing in ${remainingSec}s...`
+            : `Hold your smile... (${progressLabel})`
           : `Smile detected (${progressLabel}) · Auto-Smile is off`;
         if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
         const isFirstProgressTick =
@@ -1279,6 +1300,11 @@ window.SPEC_SHEET = {
       gallerySearchInput: gallerySearchInputEl,
       galleryFilterSelect: galleryFilterSelectEl,
       galleryPagination: galleryPaginationEl,
+      gallerySelectBtn,
+      galleryBulkBar: galleryBulkBarEl,
+      gallerySelectedCount: gallerySelectedCountEl,
+      gallerySelectAllBtn,
+      galleryDeleteSelectedBtn,
       downloadBtn,
       deleteSelectedBtn,
       deleteSelectedLabel: deleteSelectedLabelEl,
@@ -1287,8 +1313,12 @@ window.SPEC_SHEET = {
       photoNavControls: photoNavControlsEl,
       prevPhotoBtn,
       nextPhotoBtn,
-      undoBtn,
       retakeBtn,
+      confirmDeleteModal: confirmDeleteModalEl,
+      confirmDeleteTitle: confirmDeleteTitleEl,
+      confirmDeleteDesc: confirmDeleteDescEl,
+      confirmDeleteCancelBtn,
+      confirmDeleteOkBtn,
       resultPhotoImg: resultPhotoImgEl,
       resultScoreValue: resultScoreValueEl,
       resultTitle: resultTitleEl,
@@ -1451,6 +1481,13 @@ window.SPEC_SHEET = {
 
   document.addEventListener('keydown', (event) => {
     const galleryState = window.SmileCaptureGallery?.getState?.();
+    if (galleryState?.pendingConfirmCount > 0) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        window.SmileCaptureGallery?.cancelDeleteDialog();
+      }
+      return;
+    }
     if (!galleryState?.isViewerOpen && !galleryState?.isViewingSelectedPhoto) return;
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -1464,6 +1501,44 @@ window.SPEC_SHEET = {
     }
   });
 
+  if (gallerySelectBtn) {
+    gallerySelectBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleSelectMode();
+    });
+  }
+
+  if (gallerySelectAllBtn) {
+    gallerySelectAllBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleSelectAllFiltered();
+    });
+  }
+
+  if (galleryDeleteSelectedBtn) {
+    galleryDeleteSelectedBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.requestDeleteSelected();
+    });
+  }
+
+  if (confirmDeleteCancelBtn) {
+    confirmDeleteCancelBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.cancelDeleteDialog();
+    });
+  }
+
+  if (confirmDeleteOkBtn) {
+    confirmDeleteOkBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.confirmDeletePending();
+    });
+  }
+
+  if (confirmDeleteModalEl) {
+    confirmDeleteModalEl.addEventListener('click', (event) => {
+      if (event.target === confirmDeleteModalEl) {
+        window.SmileCaptureGallery?.cancelDeleteDialog();
+      }
+    });
+  }
+
   if (deleteSelectedBtn) {
     deleteSelectedBtn.addEventListener('click', () => {
       window.SmileCaptureGallery?.requestDeleteSelected();
@@ -1473,12 +1548,6 @@ window.SPEC_SHEET = {
   if (downloadBtn) {
     downloadBtn.addEventListener('click', () => {
       window.SmileCaptureGallery?.downloadSelected();
-    });
-  }
-
-  if (undoBtn) {
-    undoBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.undoDelete();
     });
   }
 
@@ -1849,8 +1918,8 @@ window.SPEC_SHEET = {
     if (settingsSensitivityInput) settingsSensitivityInput.value = String(pct);
     if (settingsSensitivityValueEl) settingsSensitivityValueEl.textContent = `${pct}%`;
 
-    // 80% maps to calibrated natural-smile thresholds while keeping anti-bare-teeth checks active
-    window.SPEC_SHEET.minHappyProb = Number((0.62 - (pct / 100) * 0.30).toFixed(2));
+    // 80% default maps directly to minHappyProb=0.70 (starts 3s timer at ~70% smile)
+    window.SPEC_SHEET.minHappyProb = Number((0.98 - (pct / 100) * 0.35).toFixed(2));
     window.SPEC_SHEET.mouthWidthMin = Number((0.32 - (pct / 100) * 0.05).toFixed(2));
     if (window.SPEC_SHEET.smile) {
       window.SPEC_SHEET.smile.minNeighbors = Math.max(8, Math.round(25 - (pct / 100) * 12.5));

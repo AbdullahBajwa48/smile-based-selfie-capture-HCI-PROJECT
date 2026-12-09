@@ -85,13 +85,15 @@
   let workerBusy = false;
   let workerBusySinceMs = 0;
   let attachedWorker = null;
-  let attachedFerWorker = null;
-  let ferBusy = false;
-  let ferBusySinceMs = 0;
+  const attachedFerPool = new Map(); // worker -> { busy: boolean, busySinceMs: number }
+  let ferDispatchSeq = 0;
+  let ferLastCompletedSeq = 0;
+  let lastFerDispatchMs = 0;
   let ferEpoch = 0;
   let ferDecision = {
     genuine: false,
     genuineStreak: 0,
+    bareTeethStreak: 0,
     feedback: null,
     happyProb: null,
     surprisedProb: null,
@@ -117,7 +119,11 @@
 
   let smileFrameCount = 0;
   let smileHoldElapsedMs = 0;
+  let smileHoldStartMs = 0;
+  let lastPositiveSmileMs = 0;
   let happyEma = 0;
+  let bareTeethStreak = 0;
+  let mainWasGenuine = false;
   let consecutiveFaceMisses = 0;
   let consecutiveSmileMisses = 0;
   let noSmileWithFaceTicks = 0;
@@ -653,6 +659,8 @@
     const now = Date.now();
     if (now < cooldownUntilMs) {
       smileHoldElapsedMs = 0;
+      smileHoldStartMs = 0;
+      lastPositiveSmileMs = 0;
       smileFrameCount = 0;
       consecutiveFaceMisses = 0;
       consecutiveSmileMisses = 0;
@@ -665,9 +673,10 @@
     if (!hasCenteredFace) {
       consecutiveFaceMisses += 1;
       isSmileLocked = false;
-      // Allow up to 2 missed face frames (~250ms) before resetting smile progress
-      if (consecutiveFaceMisses >= 3) {
+      if (consecutiveFaceMisses >= 8) {
         smileHoldElapsedMs = 0;
+        smileHoldStartMs = 0;
+        lastPositiveSmileMs = 0;
         smileFrameCount = 0;
         consecutiveSmileMisses = 0;
       }
@@ -680,13 +689,13 @@
       isSmileLocked = false;
       consecutiveSmileMisses += 1;
       if (useHoldTimer) {
-        if (consecutiveSmileMisses >= (spec.smileMissResetCount || 3)) {
-          // 3+ consecutive negative frames reset hold so momentary jitter doesn't break a genuine smile
+        const graceExpired =
+          lastPositiveSmileMs === 0 ||
+          (now - lastPositiveSmileMs > 900 && consecutiveSmileMisses >= (spec.smileMissResetCount || 5));
+        if (graceExpired) {
+          smileHoldStartMs = 0;
+          lastPositiveSmileMs = 0;
           smileHoldElapsedMs = 0;
-        } else {
-          const dt = typeof elapsedDtMs === 'number' ? elapsedDtMs : spec.detectionIntervalMs || 120;
-          const decayMs = Math.max(spec.smileHoldDecayMs || 0, dt);
-          smileHoldElapsedMs = Math.max(0, smileHoldElapsedMs - decayMs);
         }
         smileFrameCount = Math.floor(
           (smileHoldElapsedMs / spec.smileHoldMs) * spec.consecutiveSmileFrames
@@ -700,8 +709,11 @@
     consecutiveSmileMisses = 0;
 
     if (useHoldTimer) {
-      const dt = typeof elapsedDtMs === 'number' ? elapsedDtMs : spec.detectionIntervalMs || 120;
-      smileHoldElapsedMs = Math.min(spec.smileHoldMs, smileHoldElapsedMs + dt);
+      if (smileHoldStartMs === 0) {
+        smileHoldStartMs = now;
+      }
+      lastPositiveSmileMs = now;
+      smileHoldElapsedMs = Math.min(spec.smileHoldMs, Math.max(45, now - smileHoldStartMs));
       smileFrameCount = Math.min(
         spec.consecutiveSmileFrames,
         Math.floor((smileHoldElapsedMs / spec.smileHoldMs) * spec.consecutiveSmileFrames)
@@ -814,32 +826,76 @@
     cv.cvtColor(alignedBgrMat, grayOutMat, cv.COLOR_BGR2GRAY);
     const d = grayOutMat.data;
     const W = 112;
-
-    let skinSum = 0;
-    let skinN = 0;
-    for (let y = 60; y <= 68; y += 1) {
-      const rowOff = y * W;
-      for (let x = 48; x <= 64; x += 1) {
-        skinSum += d[rowOff + x];
-        skinN += 1;
+    const meanRect = (x0, y0, x1, y1) => {
+      let s = 0;
+      let n = 0;
+      for (let y = y0; y <= y1; y += 1) {
+        const rowOff = y * W;
+        for (let x = x0; x <= x1; x += 1) {
+          s += d[rowOff + x];
+          n += 1;
+        }
       }
-    }
-    const skinMean = skinN > 0 ? skinSum / skinN : 128;
+      return n > 0 ? s / n : 128;
+    };
+
+    const skinMean = meanRect(48, 60, 64, 68);
+    const upperLipMean = meanRect(46, 79, 66, 84);
     const brightThresh = skinMean * 1.12;
+    const lipThresh = upperLipMean * 1.15;
 
     let brightTeethPx = 0;
     let brightRows = 0;
+    let teethVsLip = 0;
     for (let y = 85; y <= 101; y += 1) {
       const rowOff = y * W;
       let rowHasBright = false;
+      let hl = 0;
       for (let x = 45; x <= 67; x += 1) {
-        if (d[rowOff + x] > brightThresh) {
+        const v = d[rowOff + x];
+        if (v > brightThresh) {
           brightTeethPx += 1;
           rowHasBright = true;
         }
+        if (x >= 48 && x <= 64 && v > lipThresh) hl += 1;
       }
       if (rowHasBright) brightRows += 1;
+      if (y >= 86 && hl >= 4) teethVsLip += 1;
     }
+
+    const upperMouthMean = meanRect(48, 90, 64, 92);
+    const lowerLipMean = meanRect(48, 95, 64, 97);
+    const bandW = lowerLipMean / Math.max(1, upperMouthMean);
+
+    let lowBrightPx = 0;
+    for (let y = 93; y <= 98; y += 1) {
+      const rowOff = y * W;
+      for (let x = 47; x <= 65; x += 1) {
+        if (d[rowOff + x] > 118) lowBrightPx += 1;
+      }
+    }
+
+    const chkMean = meanRect(26, 66, 38, 80);
+    let chkVar = 0;
+    let chkN = 0;
+    for (let y = 66; y <= 80; y += 1) {
+      const rowOff = y * W;
+      for (let x = 26; x <= 38; x += 1) {
+        const diff = d[rowOff + x] - chkMean;
+        chkVar += diff * diff;
+        chkN += 1;
+      }
+    }
+    const chkStd = Math.sqrt(chkVar / Math.max(1, chkN));
+
+    let rowMax = -Infinity;
+    let rowMin = Infinity;
+    for (let y = 86; y <= 97; y += 1) {
+      const rm = meanRect(50, y, 62, y);
+      if (rm > rowMax) rowMax = rm;
+      if (rm < rowMin) rowMin = rm;
+    }
+    const openSeamRatio = (rowMax - rowMin) / Math.max(8, chkStd);
 
     const darkestY = (xStart, xEnd) => {
       let minSum = Infinity;
@@ -863,7 +919,8 @@
 
     return (
       (brightRows >= 13 && brightTeethPx >= 155 && cornerLift < 5.0) ||
-      (brightRows >= 15 && brightTeethPx >= 145 && cornerLift < 7.0)
+      (skinMean > 155 && teethVsLip >= 8 && openSeamRatio >= 3.45) ||
+      (skinMean > 155 && bandW >= 1.15 && lowBrightPx >= 55)
     );
   }
 
@@ -897,7 +954,7 @@
     const topName = EXPRESSIONS[topIdx] || 'unknown';
 
     if (bareTeeth) {
-      return { genuine: false, feedback: 'Smile naturally — don\'t just show teeth', topName, happyProb: 0, surprisedProb };
+      return { genuine: false, feedback: 'Smile naturally — don\'t just show teeth or open mouth', topName, happyProb: 0, surprisedProb };
     }
     if (mouthWidthRatio < minMouthWidth) {
       return { genuine: false, feedback: 'Smile wider — stretch mouth corners', topName, happyProb, surprisedProb };
@@ -1457,12 +1514,15 @@
 
             const probs = softmax(ferOutMat.data32F);
             const bareTeeth = analyzeBareTeethWithoutSmile(cv, alignedMat, alignedGrayMat);
+            bareTeethStreak = bareTeeth ? bareTeethStreak + 1 : 0;
+            const effectiveBareTeeth = bareTeeth && (!mainWasGenuine || bareTeethStreak >= 2);
             const alpha = typeof spec.emaAlpha === 'number' ? spec.emaAlpha : 0.45;
-            happyProb = bareTeeth ? 0 : (probs[HAPPY_ID] || 0);
+            happyProb = effectiveBareTeeth ? 0 : (probs[HAPPY_ID] || 0);
             surprisedProb = probs[SURPRISED_ID] || 0;
-            happyEma = bareTeeth ? 0 : happyEma === 0 ? happyProb : alpha * happyProb + (1 - alpha) * happyEma;
+            happyEma = effectiveBareTeeth ? 0 : happyEma === 0 ? happyProb : alpha * happyProb + (1 - alpha) * happyEma;
 
-            const decision = isGenuineSmile(probs, happyEma, mouthWidthRatio, spec, mouthToEyeW, noseToMouth, bareTeeth);
+            const decision = isGenuineSmile(probs, happyEma, mouthWidthRatio, spec, mouthToEyeW, noseToMouth, effectiveBareTeeth);
+            mainWasGenuine = decision.genuine;
             smileFeedback = decision.feedback;
 
             const padX = Math.max(6, Math.round(0.08 * bestFaceRot.width));
@@ -1736,19 +1796,26 @@
   function handleFerMessage(event) {
     const data = event.data;
     if (!data) return;
+    const slot = attachedFerPool.get(event.currentTarget);
+    if (slot) slot.busy = false;
     if (data.type === 'fer-error') {
-      ferBusy = false;
       return;
     }
     if (data.type !== 'fer-result') return;
-    ferBusy = false;
     if (typeof data.epoch === 'number' && data.epoch !== ferEpoch) {
       return;
+    }
+    if (typeof data.seq === 'number' && data.seq < ferLastCompletedSeq) {
+      return;
+    }
+    if (typeof data.seq === 'number') {
+      ferLastCompletedSeq = data.seq;
     }
     const isGenuine = Boolean(data.genuine);
     ferDecision = {
       genuine: isGenuine,
       genuineStreak: isGenuine ? (ferDecision.genuineStreak || 0) + 1 : 0,
+      bareTeethStreak: typeof data.bareTeethStreak === 'number' ? data.bareTeethStreak : 0,
       feedback: data.feedback || null,
       happyProb: data.happyProb ?? null,
       surprisedProb: data.surprisedProb ?? null,
@@ -1758,12 +1825,27 @@
     };
   }
 
+  function syncFerPoolListeners() {
+    const pool = window.SmileCaptureCascades?.getFerWorkers?.() || [];
+    for (let i = 0; i < pool.length; i += 1) {
+      const w = pool[i];
+      if (w && !attachedFerPool.has(w)) {
+        w.addEventListener('message', handleFerMessage);
+        attachedFerPool.set(w, { busy: false, busySinceMs: 0 });
+      }
+    }
+    return pool;
+  }
+
   function resetFerState() {
     ferEpoch += 1;
-    ferBusy = false;
+    ferDispatchSeq = 0;
+    ferLastCompletedSeq = 0;
+    lastFerDispatchMs = 0;
     ferDecision = {
       genuine: false,
       genuineStreak: 0,
+      bareTeethStreak: 0,
       feedback: null,
       happyProb: null,
       surprisedProb: null,
@@ -1771,9 +1853,14 @@
       updatedAt: 0,
       epoch: ferEpoch,
     };
-    if (attachedFerWorker) {
-      attachedFerWorker.postMessage({ type: 'reset' });
-    }
+    attachedFerPool.forEach((slot, worker) => {
+      slot.busy = false;
+      try {
+        worker.postMessage({ type: 'reset' });
+      } catch {
+        // Ignore
+      }
+    });
   }
 
   function handleWorkerMessage(event) {
@@ -1823,7 +1910,8 @@
 
     const inCooldown = now < cooldownUntilMs;
     const minMouthWidth = typeof spec.mouthWidthMin === 'number' ? spec.mouthWidthMin : 0.28;
-    const ferWorker = window.SmileCaptureCascades?.getFerWorker?.();
+    const ferPool = syncFerPoolListeners();
+    const ferWorker = ferPool[0] || window.SmileCaptureCascades?.getFerWorker?.();
     const hasWideMouth = Boolean(data.bestFace && (data.mouthWidthRatio || 0) >= minMouthWidth);
 
     if (inCooldown || !data.bestFace || !data.isFaceWellPositioned) {
@@ -1833,6 +1921,7 @@
         ...ferDecision,
         genuine: false,
         genuineStreak: 0,
+        bareTeethStreak: 0,
         feedback: 'Smile wider — stretch mouth corners',
         happyProb: 0,
         happyEma: 0,
@@ -1843,45 +1932,67 @@
       ferWorker &&
       data.landmarksProc &&
       lastProcData &&
-      (!ferBusy || now - ferBusySinceMs > 4000)
+      (lastFerDispatchMs === 0 || now - lastFerDispatchMs >= 200)
     ) {
-      const ferCopy = new Uint8ClampedArray(lastProcData);
-      ferBusy = true;
-      ferBusySinceMs = now;
-      ferWorker.postMessage(
-        {
-          type: 'classify',
-          buffer: ferCopy.buffer,
-          width: lastProcW,
-          height: lastProcH,
-          landmarks: data.landmarksProc,
-          mouthWidthRatio: data.mouthWidthRatio,
-          mouthToEyeW: data.mouthToEyeW,
-          noseToMouth: data.noseToMouth,
-          geomBase: geomBase ? { w: geomBase.w, n: geomBase.n, count: geomBase.count } : null,
-          epoch: ferEpoch,
-          spec: {
-            minHappyProb: spec.minHappyProb,
-            maxSurprisedProb: spec.maxSurprisedProb,
-            maxNegativeProb: spec.maxNegativeProb,
-            mouthWidthMin: spec.mouthWidthMin,
-            emaAlpha: spec.emaAlpha,
-            baselineMinSamples: spec.baselineMinSamples,
-            smileWidthGain: spec.smileWidthGain,
-            smileCornerLift: spec.smileCornerLift,
-            smileHysteresis: spec.smileHysteresis,
-            debugSmile: spec.debugSmile,
+      let idleWorker = null;
+      let idleSlot = null;
+      const startIdx = ferDispatchSeq % Math.max(1, ferPool.length);
+      for (let i = 0; i < ferPool.length; i += 1) {
+        const candidate = ferPool[(startIdx + i) % ferPool.length];
+        const slot = attachedFerPool.get(candidate);
+        if (slot && (!slot.busy || now - slot.busySinceMs > 4000)) {
+          idleWorker = candidate;
+          idleSlot = slot;
+          break;
+        }
+      }
+      if (idleWorker && idleSlot) {
+        const ferCopy = new Uint8ClampedArray(lastProcData);
+        idleSlot.busy = true;
+        idleSlot.busySinceMs = now;
+        lastFerDispatchMs = now;
+        ferDispatchSeq += 1;
+        idleWorker.postMessage(
+          {
+            type: 'classify',
+            buffer: ferCopy.buffer,
+            width: lastProcW,
+            height: lastProcH,
+            landmarks: data.landmarksProc,
+            mouthWidthRatio: data.mouthWidthRatio,
+            mouthToEyeW: data.mouthToEyeW,
+            noseToMouth: data.noseToMouth,
+            geomBase: geomBase ? { w: geomBase.w, n: geomBase.n, count: geomBase.count } : null,
+            epoch: ferEpoch,
+            seq: ferDispatchSeq,
+            prevState: {
+              happyEma: ferDecision.happyEma || 0,
+              bareTeethStreak: ferDecision.bareTeethStreak || 0,
+              wasGenuine: Boolean(ferDecision.genuine),
+            },
+            spec: {
+              minHappyProb: spec.minHappyProb,
+              maxSurprisedProb: spec.maxSurprisedProb,
+              maxNegativeProb: spec.maxNegativeProb,
+              mouthWidthMin: spec.mouthWidthMin,
+              emaAlpha: spec.emaAlpha,
+              baselineMinSamples: spec.baselineMinSamples,
+              smileWidthGain: spec.smileWidthGain,
+              smileCornerLift: spec.smileCornerLift,
+              smileHysteresis: spec.smileHysteresis,
+              debugSmile: spec.debugSmile,
+            },
           },
-        },
-        [ferCopy.buffer]
-      );
+          [ferCopy.buffer]
+        );
+      }
     }
 
     const ferFresh =
       !inCooldown &&
       ferDecision.epoch === ferEpoch &&
       ferDecision.updatedAt > 0 &&
-      now - ferDecision.updatedAt <= 1200;
+      now - ferDecision.updatedAt <= 1500;
     const smileActive = Boolean(
       data.bestFace &&
       data.isFaceWellPositioned &&
@@ -2036,7 +2147,6 @@
 
     isRunning = true;
     workerBusy = false;
-    ferBusy = false;
     workerNoFaceCounter = 0;
     const token = ++loopToken;
 
@@ -2049,14 +2159,7 @@
       attachedWorker = worker;
     }
 
-    const ferWorker = window.SmileCaptureCascades?.getFerWorker?.();
-    if (ferWorker && attachedFerWorker !== ferWorker) {
-      if (attachedFerWorker) {
-        attachedFerWorker.removeEventListener('message', handleFerMessage);
-      }
-      ferWorker.addEventListener('message', handleFerMessage);
-      attachedFerWorker = ferWorker;
-    }
+    syncFerPoolListeners();
 
     resetFerState();
     geomBase = null;
@@ -2064,7 +2167,11 @@
     geomLostSinceMs = 0;
     smileFrameCount = 0;
     smileHoldElapsedMs = 0;
+    smileHoldStartMs = 0;
+    lastPositiveSmileMs = 0;
     happyEma = 0;
+    bareTeethStreak = 0;
+    mainWasGenuine = false;
     consecutiveFaceMisses = 0;
     consecutiveSmileMisses = 0;
     noSmileWithFaceTicks = 0;
@@ -2080,7 +2187,6 @@
   function stopDetection() {
     isRunning = false;
     workerBusy = false;
-    ferBusy = false;
     workerNoFaceCounter = 0;
     loopToken += 1;
     stopOverlayAnimLoop();
@@ -2089,10 +2195,10 @@
       attachedWorker.removeEventListener('message', handleWorkerMessage);
       attachedWorker = null;
     }
-    if (attachedFerWorker) {
-      attachedFerWorker.removeEventListener('message', handleFerMessage);
-      attachedFerWorker = null;
-    }
+    attachedFerPool.forEach((slot, ferW) => {
+      ferW.removeEventListener('message', handleFerMessage);
+    });
+    attachedFerPool.clear();
 
     if (loopTimerId !== null) {
       window.clearTimeout(loopTimerId);
@@ -2101,7 +2207,11 @@
 
     smileFrameCount = 0;
     smileHoldElapsedMs = 0;
+    smileHoldStartMs = 0;
+    lastPositiveSmileMs = 0;
     happyEma = 0;
+    bareTeethStreak = 0;
+    mainWasGenuine = false;
     consecutiveFaceMisses = 0;
     consecutiveSmileMisses = 0;
     noSmileWithFaceTicks = 0;
@@ -2120,7 +2230,11 @@
     if (Date.now() < cooldownUntilMs) {
       smileFrameCount = 0;
       smileHoldElapsedMs = 0;
+      smileHoldStartMs = 0;
+      lastPositiveSmileMs = 0;
       happyEma = 0;
+      bareTeethStreak = 0;
+      mainWasGenuine = false;
       consecutiveFaceMisses = 0;
       consecutiveSmileMisses = 0;
       isSmileLocked = false;
@@ -2173,7 +2287,11 @@
       resetStability: () => {
         smileFrameCount = 0;
         smileHoldElapsedMs = 0;
+        smileHoldStartMs = 0;
+        lastPositiveSmileMs = 0;
         happyEma = 0;
+        bareTeethStreak = 0;
+        mainWasGenuine = false;
         consecutiveFaceMisses = 0;
         consecutiveSmileMisses = 0;
         noSmileWithFaceTicks = 0;

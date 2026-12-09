@@ -43,6 +43,7 @@
   let ferNet = null;
   let workerInstance = null;
   let ferWorkerInstance = null;
+  const ferWorkerPool = [];
   let workerMode = false;
 
   let openCVPromise = null;
@@ -389,7 +390,7 @@
     return { yunetDetector, ferNet };
   }
 
-  function initializeFerWorker() {
+  function spawnFerWorker() {
     return new Promise((resolve) => {
       let ferWorker;
       try {
@@ -412,7 +413,15 @@
         ferWorker.removeEventListener('message', onMsg);
         ferWorker.removeEventListener('error', onErr);
         if (msg.ready) {
-          ferWorkerInstance = ferWorker;
+          if (!workerMode) {
+            ferWorker.terminate();
+            resolve(null);
+            return;
+          }
+          ferWorkerPool.push(ferWorker);
+          if (!ferWorkerInstance) {
+            ferWorkerInstance = ferWorker;
+          }
           resolve(ferWorker);
         } else {
           ferWorker.terminate();
@@ -432,6 +441,17 @@
       ferWorker.addEventListener('error', onErr);
       ferWorker.postMessage({ type: 'init' });
     });
+  }
+
+  function warmExtraFerWorkers(targetCount) {
+    const extra = Math.max(0, targetCount - 1);
+    for (let i = 0; i < extra; i += 1) {
+      spawnFerWorker();
+    }
+  }
+
+  function initializeFerWorker() {
+    return spawnFerWorker();
   }
 
   function initializeViaWorker(notify) {
@@ -496,9 +516,13 @@
       });
     });
 
-    // Launch tracker and MobileFaceNet expression worker in parallel
+    // Launch tracker and primary MobileFaceNet expression worker in parallel, then warm extra pool workers
     const ferPromise = initializeFerWorker();
     return Promise.all([trackerPromise, ferPromise]).then(([tracker, fer]) => {
+      if (fer) {
+        const poolTarget = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency >= 6) ? 3 : 2;
+        warmExtraFerWorkers(poolTarget);
+      }
       notify({
         step: 'ready',
         message: fer ? 'AI smile detector ready.' : 'Face tracker ready.',
@@ -673,7 +697,11 @@
   }
 
   function getFerWorker() {
-    return workerMode ? ferWorkerInstance : null;
+    return workerMode ? (ferWorkerPool[0] || ferWorkerInstance) : null;
+  }
+
+  function getFerWorkers() {
+    return workerMode ? ferWorkerPool.slice() : [];
   }
 
   function isWorkerMode() {
@@ -688,8 +716,20 @@
       workerInstance.terminate();
       workerInstance = null;
     }
+    while (ferWorkerPool.length > 0) {
+      const w = ferWorkerPool.pop();
+      try {
+        w.terminate();
+      } catch {
+        // Ignore
+      }
+    }
     if (ferWorkerInstance) {
-      ferWorkerInstance.terminate();
+      try {
+        ferWorkerInstance.terminate();
+      } catch {
+        // Ignore
+      }
       ferWorkerInstance = null;
     }
     workerMode = false;
@@ -730,6 +770,7 @@
     getClassifiers,
     getWorker,
     getFerWorker,
+    getFerWorkers,
     isWorkerMode,
     dispose,
   };

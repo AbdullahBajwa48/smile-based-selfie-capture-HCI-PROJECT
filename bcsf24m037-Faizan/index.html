@@ -534,16 +534,20 @@
               </div>
               <div class="gallery-header-actions">
                 <span id="gallery-count" class="gallery-count">0 photos</span>
-                <button type="button" id="undo-btn" class="undo-btn" aria-label="Undo last capture deletion" disabled>
-                  <svg class="btn-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                    <path d="M6.5 7.5H12.2C14.6 7.5 16.5 9.4 16.5 11.8C16.5 14.2 14.6 16 12.2 16H9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-                    <path d="M8.5 4.8L5.5 7.5L8.5 10.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
-                  <span>Undo</span>
+                <button type="button" id="gallery-select-btn" class="secondary-pill-btn gallery-select-btn" aria-pressed="false">
+                  <span>Select</span>
                 </button>
                 <button type="button" id="retake-btn" class="primary-pill-btn gallery-camera-btn">
                   <span>Camera</span>
                 </button>
+              </div>
+            </div>
+
+            <div id="gallery-bulk-bar" class="gallery-bulk-bar" hidden>
+              <span id="gallery-selected-count" class="gallery-selected-count">0 selected</span>
+              <div class="gallery-bulk-actions">
+                <button type="button" id="gallery-select-all-btn" class="secondary-pill-btn gallery-bulk-btn">Select All</button>
+                <button type="button" id="gallery-delete-selected-btn" class="danger-pill-btn gallery-bulk-btn" disabled>Delete Selected</button>
               </div>
             </div>
 
@@ -783,6 +787,25 @@
           </svg>
           <span id="viewer-delete-label">Delete</span>
         </button>
+      </div>
+    </div>
+
+    <!-- =========================================================
+         CONFIRM DELETE DIALOG (First-Click Permanent Delete Prompt)
+         ========================================================= -->
+    <div id="confirm-delete-modal" class="confirm-delete-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-delete-title" hidden>
+      <div class="confirm-delete-dialog">
+        <div class="confirm-delete-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M5 7H19M9 7V5H15V7M7.5 7L8.4 19H15.6L16.5 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <h2 id="confirm-delete-title" class="confirm-delete-title">Delete Photo?</h2>
+        <p id="confirm-delete-desc" class="confirm-delete-desc">Are you sure you want to permanently delete this photo? This action cannot be undone.</p>
+        <div class="confirm-delete-actions">
+          <button type="button" id="confirm-delete-cancel-btn" class="secondary-pill-btn">Cancel</button>
+          <button type="button" id="confirm-delete-ok-btn" class="danger-pill-btn">Delete Permanently</button>
+        </div>
       </div>
     </div>
 
