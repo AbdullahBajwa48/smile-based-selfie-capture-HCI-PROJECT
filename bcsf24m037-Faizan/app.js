@@ -1629,6 +1629,8 @@ window.SPEC_SHEET = {
     about: document.getElementById('settings-pane-about'),
   };
   const themeChoiceButtons = document.querySelectorAll('[data-theme-choice]');
+  const camThemeToggleBtn = document.getElementById('cam-theme-toggle-btn');
+  const camThemeIconEl = document.getElementById('cam-theme-icon');
 
   const PAGE_HEADERS = {
     home: {
@@ -1970,10 +1972,22 @@ window.SPEC_SHEET = {
     const choice = ['light', 'dark', 'system'].includes(mode) ? mode : 'light';
     const resolvedTheme =
       choice === 'system' ? (systemDarkQuery?.matches ? 'dark' : 'light') : choice;
+    const isDark = resolvedTheme === 'dark';
     document.documentElement.setAttribute('data-theme', resolvedTheme);
     themeChoiceButtons.forEach((b) => {
       b.classList.toggle('theme-chip--active', b.dataset.themeChoice === choice);
     });
+    if (camThemeToggleBtn) {
+      const nextLabel = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+      camThemeToggleBtn.setAttribute('aria-pressed', String(isDark));
+      camThemeToggleBtn.setAttribute('aria-label', nextLabel);
+      camThemeToggleBtn.setAttribute('title', nextLabel);
+    }
+    if (camThemeIconEl) {
+      camThemeIconEl.innerHTML = isDark
+        ? '<path d="M15.8 12.2A6.3 6.3 0 0 1 7.8 4.2A6.5 6.5 0 1 0 15.8 12.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'
+        : '<circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.7"/><path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+    }
     try {
       window.localStorage?.setItem(THEME_STORAGE_KEY, choice);
     } catch {
@@ -2008,6 +2022,11 @@ window.SPEC_SHEET = {
     btn.addEventListener('click', () => {
       applyThemeMode(btn.dataset.themeChoice);
     });
+  });
+
+  camThemeToggleBtn?.addEventListener('click', () => {
+    const currentIsDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    applyThemeMode(currentIsDark ? 'light' : 'dark');
   });
 
   syncGalleryBadges();
