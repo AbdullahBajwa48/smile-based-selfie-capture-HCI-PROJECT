@@ -4,7 +4,7 @@
    thresholds. Sync this block when spec_sheet_vFinal.md is finalized.
    ========================================================================== */
 window.SPEC_SHEET = {
-  frameResize: 480,
+  frameResize: 256,
   histogramEqualization: true,
   lowLightThreshold: 45,
   highLightThreshold: 220,
@@ -12,28 +12,50 @@ window.SPEC_SHEET = {
   face: {
     scaleFactor: 1.10,
     minNeighbors: 4,
-    minSize: 48,
+    minSize: 36,
   },
 
   faceCenterToleranceX: 0.35,
   faceCenterToleranceY: 0.35,
-  minCenteredFaceSize: 48,
+  minCenteredFaceSize: 36,
 
   smile: {
-    scaleFactor: 1.35,
-    minNeighbors: 24,
-    minSize: 32,
-    minHeight: 16,
+    scaleFactor: 1.25,
+    minNeighbors: 15,
+    minSize: 28,
+    minHeight: 14,
   },
+
+  // Parallel Web Workers: 256px YuNet tracker + asynchronous MobileFaceNet FER
+  useWorker: true,
+  useFastYunetHybrid: false,
+  useAiExpressionModel: true,
+  yunetScoreThreshold: 0.72,
+  yunetNmsThreshold: 0.30,
+  yunetTopK: 5000,
+  // --- Smile decision (happy evidence + mouth geometry vs the person's own neutral face) ---
+  minHappyProb: 0.70,            // start 3s capture timer once smile confidence reaches ~70%
+  maxSurprisedProb: 0.30,        // open-mouth surprise rejection
+  maxNegativeProb: 0.25,
+  smileWidthGain: 1.12,          // mouth must be >=12% wider than the resting face ...
+  smileCornerLift: 0.10,         // ... or corners lifted >=10% toward the nose
+  baselineMinSamples: 8,         // tracker frames needed before a smile can be accepted
+  baselineRiseRate: 0.004,       // how slowly the resting baseline drifts up (per frame)
+  baselineFallRate: 0.3,         // how fast it snaps down to a narrower resting mouth
+  smileHysteresis: 0.08,         // looser limits once a smile is already accepted
+  smileMissResetCount: 5,        // consecutive non-smile frames before hold timer resets
+  debugSmile: false,             // true = log per-frame smile values to the console for tuning
+  mouthWidthMin: 0.28,
+  emaAlpha: 0.55,
 
   smileRoiCanonicalWidth: 240,
   smileRoiLocalEqualize: true,
-  smileHoldMs: 0,
-  smileHoldDecayMs: 80,
-  consecutiveSmileFrames: 8,
+  smileHoldMs: 3000,
+  smileHoldDecayMs: 90,
+  consecutiveSmileFrames: 6,
   frameDecay: 1,
   captureCooldown: 3000,
-  detectionIntervalMs: 120,
+  detectionIntervalMs: 45,
   SAVE_MIRRORED: false,
 };
 
@@ -89,7 +111,17 @@ window.SPEC_SHEET = {
   const gallerySectionEl = document.getElementById('gallery-section');
   const galleryStripEl = document.getElementById('gallery-strip');
   const galleryCountEl = document.getElementById('gallery-count');
-  const undoBtn = document.getElementById('undo-btn');
+  const gallerySelectBtn = document.getElementById('gallery-select-btn');
+  const galleryBulkBarEl = document.getElementById('gallery-bulk-bar');
+  const gallerySelectedCountEl = document.getElementById('gallery-selected-count');
+  const gallerySelectAllBtn = document.getElementById('gallery-select-all-btn');
+  const galleryDeleteSelectedBtn = document.getElementById('gallery-delete-selected-btn');
+
+  const confirmDeleteModalEl = document.getElementById('confirm-delete-modal');
+  const confirmDeleteTitleEl = document.getElementById('confirm-delete-title');
+  const confirmDeleteDescEl = document.getElementById('confirm-delete-desc');
+  const confirmDeleteCancelBtn = document.getElementById('confirm-delete-cancel-btn');
+  const confirmDeleteOkBtn = document.getElementById('confirm-delete-ok-btn');
 
   const headerStatusDotEl = document.getElementById('header-status-dot');
   const headerStatusTextEl = document.getElementById('header-status-text');
@@ -110,6 +142,39 @@ window.SPEC_SHEET = {
 
   const previewStatusPillEl = document.getElementById('preview-status-pill');
   const previewStatusMessageEl = document.getElementById('preview-status-message');
+  const smileScoreValueEl = document.getElementById('smile-score-value');
+  const smileBarEls = document.querySelectorAll('#smile-bars .smile-bar');
+
+  // Page 3 Result & Page 4/5 Gallery/Viewer DOM
+  const viewResultEl = document.getElementById('view-result');
+  const resultPhotoImgEl = document.getElementById('result-photo-img');
+  const resultScoreValueEl = document.getElementById('result-score-value');
+  const resultTitleEl = document.getElementById('result-title');
+  const resultSubtitleEl = document.getElementById('result-subtitle');
+  const resultDownloadBtn = document.getElementById('result-download-btn');
+  const resultShareBtn = document.getElementById('result-share-btn');
+  const resultFavoriteBtn = document.getElementById('result-favorite-btn');
+  const resultRetakeBtn = document.getElementById('result-retake-btn');
+  const resultDeleteBtn = document.getElementById('result-delete-btn');
+  const resultDeleteLabelEl = document.getElementById('result-delete-label');
+
+  const gallerySearchInputEl = document.getElementById('gallery-search-input');
+  const galleryFilterSelectEl = document.getElementById('gallery-filter-select');
+  const galleryPaginationEl = document.getElementById('gallery-pagination');
+
+  const viewerModalEl = document.getElementById('photo-viewer-modal');
+  const viewerCounterEl = document.getElementById('viewer-counter-text');
+  const viewerImgEl = document.getElementById('viewer-img');
+  const viewerPrevBtn = document.getElementById('viewer-prev-btn');
+  const viewerNextBtn = document.getElementById('viewer-next-btn');
+  const viewerFavBtn = document.getElementById('viewer-fav-btn');
+  const viewerFavLabelEl = document.getElementById('viewer-fav-label');
+  const viewerDeleteBtn = document.getElementById('viewer-delete-btn');
+  const viewerDeleteLabelEl = document.getElementById('viewer-delete-label');
+  const viewerDownloadBtn = document.getElementById('viewer-download-btn');
+  const viewerShareBtn = document.getElementById('viewer-share-btn');
+  const viewerFullscreenBtn = document.getElementById('viewer-fullscreen-btn');
+  const viewerCloseBtn = document.getElementById('viewer-close-btn');
 
   /* ------------------------------------------------------------------------
      2. CAMERA & DETECTION STATE CONFIGURATION
@@ -237,6 +302,7 @@ window.SPEC_SHEET = {
   let lastStabilityText = null;
   let lastAnnouncedText = '';
   let lastAnnouncedTime = 0;
+  let latestSmileScore = 0;
 
   /* ------------------------------------------------------------------------
      3. MIRRORED <canvas> RENDER LOOP (FROM HIDDEN RAW <video>)
@@ -480,6 +546,49 @@ window.SPEC_SHEET = {
     }
   }
 
+  function updateSmileScoreUI(scorePct) {
+    const clamped = Math.max(0, Math.min(100, Math.round(scorePct)));
+    latestSmileScore = clamped;
+    if (smileScoreValueEl) {
+      smileScoreValueEl.textContent = `${clamped}%`;
+    }
+    if (smileBarEls && smileBarEls.length > 0) {
+      const litCount = Math.round((clamped / 100) * smileBarEls.length);
+      smileBarEls.forEach((barEl, idx) => {
+        const isLit = idx < litCount && clamped > 0;
+        barEl.classList.toggle('is-lit', isLit);
+        const h = isLit ? Math.round(7 + ((idx + 1) / smileBarEls.length) * 20) : 6;
+        barEl.style.height = `${h}px`;
+      });
+    }
+  }
+
+  function computeLiveSmileScore(info, STATES) {
+    if (!activeStream || info.state === STATES.IDLE) return 0;
+    if (!info.faceDetected) return 0;
+
+    const holdRatio =
+      info.requiredHoldMs > 0
+        ? Math.min(1, (info.smileHoldElapsedMs || 0) / info.requiredHoldMs)
+        : info.requiredFrames > 0
+          ? Math.min(1, (info.smileFrameCount || 0) / info.requiredFrames)
+          : 0;
+
+    let probScore = 0;
+    if (typeof info.happyProb === 'number' || (typeof info.happyEma === 'number' && info.happyEma > 0)) {
+      probScore = Math.round(Math.max(info.happyProb ?? 0, info.happyEma ?? 0) * 100);
+    } else if (info.smileActiveInFrame) {
+      probScore = Math.round(62 + holdRatio * 34);
+    } else if (holdRatio > 0) {
+      probScore = Math.round(35 + holdRatio * 55);
+    }
+
+    if (info.state === STATES.SMILE_LOCKED) {
+      return Math.max(94, Math.min(99, probScore));
+    }
+    return Math.max(0, Math.min(99, probScore));
+  }
+
   function updateMirrorAndLensUI(isRunning, lightingStatus) {
     const isFrontCamera = currentFacingMode !== 'environment';
     window.SmileCaptureDetection?.setMirrored(isFrontCamera);
@@ -540,6 +649,7 @@ window.SPEC_SHEET = {
 
     if (!isRunning) {
       updateSmileProgressUI(0, window.SPEC_SHEET.consecutiveSmileFrames, Boolean(activeStream));
+      updateSmileScoreUI(0);
     }
 
     updateMirrorAndLensUI(isRunning);
@@ -623,6 +733,7 @@ window.SPEC_SHEET = {
       lightingStatus = 'good',
       faceDetected = false,
       isFaceWellPositioned = false,
+      smileFeedback = null,
     } = info;
 
     if (!activeStream && state !== 'IDLE') return;
@@ -638,6 +749,7 @@ window.SPEC_SHEET = {
       requiredHoldMs,
       cooldownRemainingMs
     );
+    updateSmileScoreUI(computeLiveSmileScore(info, STATES));
 
     if (activeStream) {
       updateMirrorAndLensUI(true, lightingStatus);
@@ -652,6 +764,8 @@ window.SPEC_SHEET = {
     const cooldownSec = cooldownRemainingMs > 0 ? Math.ceil(cooldownRemainingMs / 1000) : 0;
     const progressKey = requiredHoldMs > 0 ? Math.floor(smileHoldElapsedMs / 100) : smileFrameCount;
     const renderKey = `${state}|${lightingStatus}|${faceDetected}|${isFaceWellPositioned}|${cooldownSec}|${
+      state === STATES.FACE_DETECTED ? smileFeedback || '' : ''
+    }|${
       state === STATES.SMILE_DETECTED ? progressKey : ''
     }`;
     if (lastRenderedStateKey === renderKey) {
@@ -713,7 +827,9 @@ window.SPEC_SHEET = {
         const msg =
           lightingStatus === 'good'
             ? autoOn
-              ? 'Good light · Face centered. Smile naturally to capture.'
+              ? smileFeedback
+                ? `Good light · ${smileFeedback}`
+                : 'Good light · Face centered. Smile naturally to capture.'
               : 'Face centered. Press Take Photo when ready.'
             : `${lightingText} · Face centered.`;
         if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
@@ -722,14 +838,25 @@ window.SPEC_SHEET = {
       }
 
       case STATES.SMILE_DETECTED: {
-        updatePill(previewStatusPillEl, 'state-pill--face-detected', 'Hold smile...', 'smile');
+        const remainingSec =
+          requiredHoldMs > 0
+            ? Math.max(0, (requiredHoldMs - smileHoldElapsedMs) / 1000).toFixed(1)
+            : null;
+        updatePill(
+          previewStatusPillEl,
+          'state-pill--face-detected',
+          autoOn && remainingSec !== null ? `Hold ${remainingSec}s` : 'Hold smile...',
+          'smile'
+        );
         updateFaceGuideVisual('smiling');
         const progressLabel =
           requiredHoldMs > 0
             ? `${(smileHoldElapsedMs / 1000).toFixed(1)}s / ${(requiredHoldMs / 1000).toFixed(1)}s`
             : `${smileFrameCount} / ${requiredFrames}`;
         const msg = autoOn
-          ? `Hold your smile... (${progressLabel})`
+          ? remainingSec !== null
+            ? `Smiling (${latestSmileScore}%) · Capturing in ${remainingSec}s...`
+            : `Hold your smile... (${progressLabel})`
           : `Smile detected (${progressLabel}) · Auto-Smile is off`;
         if (previewStatusMessageEl) previewStatusMessageEl.textContent = msg;
         const isFirstProgressTick =
@@ -831,6 +958,9 @@ window.SPEC_SHEET = {
     switch (type) {
       case 'captured':
         showStatusNotice('state-pill--captured', 'Captured!', 'captured', message, 2000);
+        if (typeof switchStudioView === 'function') {
+          switchStudioView('result');
+        }
         break;
       case 'no-camera':
         showStatusNotice('state-pill--error', 'Camera off', 'error', message, 2200);
@@ -840,15 +970,23 @@ window.SPEC_SHEET = {
         break;
       case 'deleted':
         showStatusNotice('state-pill--idle', 'Deleted', 'idle', message, 2400);
+        if (appShellEl?.dataset.activeView === 'result') {
+          switchStudioView('gallery');
+        }
         break;
+      case 'favorite':
+      case 'shared':
       case 'restored':
-        showStatusNotice('state-pill--face-detected', 'Restored', 'ready', message, 2000);
+        announceToScreenReader(message, true);
         break;
       case 'downloaded':
         showStatusNotice('state-pill--captured', 'Downloaded', 'captured', message, 2000);
         break;
       case 'retake':
         showStatusNotice('state-pill--face-detected', 'Center face', 'ready', message, 1600);
+        if (typeof switchStudioView === 'function') {
+          switchStudioView('camera');
+        }
         break;
       case 'navigated':
         announceToScreenReader(message, true);
@@ -1159,6 +1297,14 @@ window.SPEC_SHEET = {
       gallerySection: gallerySectionEl,
       galleryStrip: galleryStripEl,
       galleryCount: galleryCountEl,
+      gallerySearchInput: gallerySearchInputEl,
+      galleryFilterSelect: galleryFilterSelectEl,
+      galleryPagination: galleryPaginationEl,
+      gallerySelectBtn,
+      galleryBulkBar: galleryBulkBarEl,
+      gallerySelectedCount: gallerySelectedCountEl,
+      gallerySelectAllBtn,
+      galleryDeleteSelectedBtn,
       downloadBtn,
       deleteSelectedBtn,
       deleteSelectedLabel: deleteSelectedLabelEl,
@@ -1167,11 +1313,34 @@ window.SPEC_SHEET = {
       photoNavControls: photoNavControlsEl,
       prevPhotoBtn,
       nextPhotoBtn,
-      undoBtn,
       retakeBtn,
+      confirmDeleteModal: confirmDeleteModalEl,
+      confirmDeleteTitle: confirmDeleteTitleEl,
+      confirmDeleteDesc: confirmDeleteDescEl,
+      confirmDeleteCancelBtn,
+      confirmDeleteOkBtn,
+      resultPhotoImg: resultPhotoImgEl,
+      resultScoreValue: resultScoreValueEl,
+      resultTitle: resultTitleEl,
+      resultSubtitle: resultSubtitleEl,
+      resultFavoriteBtn,
+      resultDeleteBtn,
+      resultDeleteLabel: resultDeleteLabelEl,
+      viewerModal: viewerModalEl,
+      viewerCounter: viewerCounterEl,
+      viewerImg: viewerImgEl,
+      viewerPrevBtn,
+      viewerNextBtn,
+      viewerFavBtn,
+      viewerFavLabel: viewerFavLabelEl,
+      viewerDeleteBtn,
+      viewerDeleteLabel: viewerDeleteLabelEl,
+      viewerFullscreenBtn,
       initialAutoSmile: initialAuto,
       isCameraLive: () => Boolean(activeStream),
+      isCameraViewActive: () => (appShellEl?.dataset.activeView || 'home') === 'camera',
       isMirrored: () => currentFacingMode !== 'environment',
+      getLatestSmileScore: () => latestSmileScore,
       startCamera: () => startCamera({ facingMode: currentFacingMode }),
       onCaptureFeedback: handleCaptureFeedback,
       onAutoModeChange: syncAutoSmileControls,
@@ -1232,9 +1401,94 @@ window.SPEC_SHEET = {
     });
   }
 
+  if (resultDownloadBtn) {
+    resultDownloadBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.downloadSelected();
+    });
+  }
+
+  if (resultShareBtn) {
+    resultShareBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.shareSelected();
+    });
+  }
+
+  if (resultFavoriteBtn) {
+    resultFavoriteBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleFavorite();
+    });
+  }
+
+  if (resultRetakeBtn) {
+    resultRetakeBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.retakePhoto();
+    });
+  }
+
+  if (resultDeleteBtn) {
+    resultDeleteBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.requestDeleteSelected();
+    });
+  }
+
+  if (viewerPrevBtn) {
+    viewerPrevBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.selectPreviousCapture();
+    });
+  }
+
+  if (viewerNextBtn) {
+    viewerNextBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.selectNextCapture();
+    });
+  }
+
+  if (viewerFavBtn) {
+    viewerFavBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleFavorite();
+    });
+  }
+
+  if (viewerDownloadBtn) {
+    viewerDownloadBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.downloadSelected();
+    });
+  }
+
+  if (viewerShareBtn) {
+    viewerShareBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.shareSelected();
+    });
+  }
+
+  if (viewerDeleteBtn) {
+    viewerDeleteBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.requestDeleteSelected();
+    });
+  }
+
+  if (viewerFullscreenBtn) {
+    viewerFullscreenBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleViewerFullscreen();
+    });
+  }
+
+  if (viewerCloseBtn) {
+    viewerCloseBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.closePhotoViewer();
+    });
+  }
+
   document.addEventListener('keydown', (event) => {
     const galleryState = window.SmileCaptureGallery?.getState?.();
-    if (!galleryState?.isViewingSelectedPhoto) return;
+    if (galleryState?.pendingConfirmCount > 0) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        window.SmileCaptureGallery?.cancelDeleteDialog();
+      }
+      return;
+    }
+    if (!galleryState?.isViewerOpen && !galleryState?.isViewingSelectedPhoto) return;
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       window.SmileCaptureGallery?.selectPreviousCapture();
@@ -1243,9 +1497,47 @@ window.SPEC_SHEET = {
       window.SmileCaptureGallery?.selectNextCapture();
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      window.SmileCaptureGallery?.retakePhoto();
+      window.SmileCaptureGallery?.closePhotoViewer();
     }
   });
+
+  if (gallerySelectBtn) {
+    gallerySelectBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleSelectMode();
+    });
+  }
+
+  if (gallerySelectAllBtn) {
+    gallerySelectAllBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.toggleSelectAllFiltered();
+    });
+  }
+
+  if (galleryDeleteSelectedBtn) {
+    galleryDeleteSelectedBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.requestDeleteSelected();
+    });
+  }
+
+  if (confirmDeleteCancelBtn) {
+    confirmDeleteCancelBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.cancelDeleteDialog();
+    });
+  }
+
+  if (confirmDeleteOkBtn) {
+    confirmDeleteOkBtn.addEventListener('click', () => {
+      window.SmileCaptureGallery?.confirmDeletePending();
+    });
+  }
+
+  if (confirmDeleteModalEl) {
+    confirmDeleteModalEl.addEventListener('click', (event) => {
+      if (event.target === confirmDeleteModalEl) {
+        window.SmileCaptureGallery?.cancelDeleteDialog();
+      }
+    });
+  }
 
   if (deleteSelectedBtn) {
     deleteSelectedBtn.addEventListener('click', () => {
@@ -1256,12 +1548,6 @@ window.SPEC_SHEET = {
   if (downloadBtn) {
     downloadBtn.addEventListener('click', () => {
       window.SmileCaptureGallery?.downloadSelected();
-    });
-  }
-
-  if (undoBtn) {
-    undoBtn.addEventListener('click', () => {
-      window.SmileCaptureGallery?.undoDelete();
     });
   }
 
@@ -1306,4 +1592,443 @@ window.SPEC_SHEET = {
   setCameraUIState(CAMERA_STATES.OFF);
   registerServiceWorker();
   initializeEngine();
+
+  /* ------------------------------------------------------------------------
+     10. STUDIO VIEW NAVIGATION, MOBILE DRAWER & SETTINGS SYNC
+     ------------------------------------------------------------------------ */
+  const appShellEl = document.getElementById('app-shell');
+  const studioSidebarEl = document.getElementById('studio-sidebar');
+  const sidebarBackdropEl = document.getElementById('sidebar-backdrop');
+  const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+  const sidebarCloseBtn = document.getElementById('sidebar-close-btn');
+  const viewHomeEl = document.getElementById('view-home');
+  const viewCameraEl = document.getElementById('view-camera');
+  const viewGalleryEl = document.getElementById('view-gallery');
+  const viewSettingsEl = document.getElementById('view-settings');
+  const heroHeadingEl = document.getElementById('hero-heading');
+  const headerSubtitleEl = document.getElementById('header-subtitle');
+  const headerGetStartedBtn = document.getElementById('header-get-started-btn');
+  const sidebarGalleryBadgeEl = document.getElementById('sidebar-gallery-badge');
+  const mobileGalleryBadgeEl = document.getElementById('mobile-gallery-badge');
+  const cameraGalleryBadgeEl = document.getElementById('camera-gallery-badge');
+  const cameraGalleryCountEl = document.getElementById('camera-gallery-count');
+  const galleryCountSourceEl = document.getElementById('gallery-count');
+  const navButtons = document.querySelectorAll('[data-view-target]');
+  const promptAllowCameraBtn = document.getElementById('prompt-allow-camera-btn');
+  const homeStartDetectingBtn = document.getElementById('home-start-detecting-btn');
+  const settingsAutoCaptureInput = document.getElementById('settings-auto-capture');
+  const settingsShutterSoundInput = document.getElementById('settings-shutter-sound');
+  const settingsSaveMirroredInput = document.getElementById('settings-save-mirrored');
+  const settingsSensitivityInput = document.getElementById('settings-sensitivity');
+  const settingsSensitivityValueEl = document.getElementById('settings-sensitivity-value');
+  const settingsTabBtns = document.querySelectorAll('[data-settings-tab]');
+  const settingsPanes = {
+    general: document.getElementById('settings-pane-general'),
+    detection: document.getElementById('settings-pane-detection'),
+    privacy: document.getElementById('settings-pane-privacy'),
+    about: document.getElementById('settings-pane-about'),
+  };
+  const themeChoiceButtons = document.querySelectorAll('[data-theme-choice]');
+  const camThemeToggleBtn = document.getElementById('cam-theme-toggle-btn');
+  const camThemeIconEl = document.getElementById('cam-theme-icon');
+
+  const PAGE_HEADERS = {
+    home: {
+      html: 'Detect Smiles with <span class="text-accent">AI Magic</span>',
+      subtitle: 'Turn your photos into happy memories with our offline Smile Detection tool.',
+      ctaText: 'Get Started',
+      ctaTarget: 'camera',
+    },
+    camera: {
+      html: 'Live <span class="text-accent">Camera Studio</span>',
+      subtitle: 'Center your face and smile naturally—100% offline in your browser.',
+      ctaText: 'Gallery',
+      ctaTarget: 'gallery',
+    },
+    result: {
+      html: 'Capture <span class="text-accent">Result</span>',
+      subtitle: 'Review your captured photo and smile score.',
+      ctaText: 'Gallery',
+      ctaTarget: 'gallery',
+    },
+    gallery: {
+      html: 'My <span class="text-accent">Gallery</span>',
+      subtitle: 'Your captured smiles',
+      ctaText: 'Camera Studio',
+      ctaTarget: 'camera',
+    },
+    settings: {
+      html: 'Studio <span class="text-accent">Settings</span>',
+      subtitle: 'Customize auto-capture, detection sensitivity, audio, and theme.',
+      ctaText: 'Start Detecting',
+      ctaTarget: 'camera',
+    },
+  };
+
+  const SIDEBAR_STORAGE_KEY = 'smileCapture.sidebarHidden';
+
+  function isDesktopViewport() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1025px)').matches;
+  }
+
+  function setSidebarHiddenDesktop(hidden) {
+    const isHidden = Boolean(hidden);
+    if (appShellEl) {
+      appShellEl.classList.toggle('is-sidebar-hidden', isHidden);
+    }
+    try {
+      window.localStorage?.setItem(SIDEBAR_STORAGE_KEY, isHidden ? '1' : '0');
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+    if (mobileMenuBtn && isDesktopViewport()) {
+      mobileMenuBtn.setAttribute('aria-expanded', isHidden ? 'false' : 'true');
+      mobileMenuBtn.setAttribute('aria-label', isHidden ? 'Show navigation sidebar' : 'Hide navigation sidebar');
+      mobileMenuBtn.title = isHidden ? 'Show sidebar' : 'Hide sidebar';
+    }
+    if (activeStream) {
+      window.requestAnimationFrame(() => drawPreviewFrame());
+    }
+  }
+
+  function setMobileSidebarOpen(open) {
+    const isOpen = Boolean(open);
+    if (studioSidebarEl) {
+      studioSidebarEl.classList.toggle('is-drawer-open', isOpen);
+    }
+    if (sidebarBackdropEl) {
+      sidebarBackdropEl.hidden = !isOpen;
+    }
+    if (mobileMenuBtn && !isDesktopViewport()) {
+      mobileMenuBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      mobileMenuBtn.setAttribute('aria-label', isOpen ? 'Close navigation sidebar' : 'Open navigation sidebar');
+    }
+  }
+
+  function syncGalleryBadges() {
+    const count = window.SmileCaptureGallery?.getState?.().count ?? 0;
+    const label = String(count);
+    if (sidebarGalleryBadgeEl) {
+      sidebarGalleryBadgeEl.textContent = label;
+      sidebarGalleryBadgeEl.hidden = count === 0;
+    }
+    if (mobileGalleryBadgeEl) {
+      mobileGalleryBadgeEl.textContent = label;
+      mobileGalleryBadgeEl.hidden = count === 0;
+    }
+    if (cameraGalleryBadgeEl) {
+      cameraGalleryBadgeEl.textContent = label;
+      cameraGalleryBadgeEl.hidden = count === 0;
+    }
+    if (cameraGalleryCountEl) {
+      cameraGalleryCountEl.textContent = `${count} ${count === 1 ? 'photo' : 'photos'}`;
+    }
+  }
+
+  function syncPhotoInspectionClass() {
+    if (!viewCameraEl || !previewContainerEl) return;
+    viewCameraEl.classList.toggle(
+      'is-inspecting-photo',
+      previewContainerEl.classList.contains('is-viewing-photo')
+    );
+  }
+
+  function switchStudioView(targetView) {
+    const view = ['home', 'camera', 'result', 'gallery', 'settings'].includes(targetView)
+      ? targetView
+      : 'home';
+
+    if (appShellEl) {
+      appShellEl.dataset.activeView = view;
+    }
+
+    if (viewHomeEl) viewHomeEl.hidden = view !== 'home';
+    if (viewCameraEl) viewCameraEl.hidden = view !== 'camera';
+    if (viewResultEl) viewResultEl.hidden = view !== 'result';
+    if (viewGalleryEl) viewGalleryEl.hidden = view !== 'gallery';
+    if (viewSettingsEl) viewSettingsEl.hidden = view !== 'settings';
+
+    if (view !== 'gallery') {
+      window.SmileCaptureGallery?.closePhotoViewer?.();
+    }
+
+    const headerInfo = PAGE_HEADERS[view] || PAGE_HEADERS.home;
+    if (heroHeadingEl) heroHeadingEl.innerHTML = headerInfo.html;
+    if (headerSubtitleEl) headerSubtitleEl.textContent = headerInfo.subtitle;
+    if (headerGetStartedBtn) {
+      headerGetStartedBtn.textContent = headerInfo.ctaText;
+      headerGetStartedBtn.dataset.viewTarget = headerInfo.ctaTarget;
+    }
+
+    document.querySelectorAll('.nav-item[data-view-target]').forEach((btn) => {
+      const isActive = btn.dataset.viewTarget === view;
+      btn.classList.toggle('nav-item--active', isActive);
+      btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+    });
+
+    document.querySelectorAll('.top-nav-link[data-view-target]').forEach((btn) => {
+      const isActive = btn.dataset.viewTarget === view;
+      btn.classList.toggle('top-nav-link--active', isActive);
+    });
+
+    document.querySelectorAll('.mobile-nav-item[data-view-target]').forEach((btn) => {
+      const isActive = btn.dataset.viewTarget === view;
+      btn.classList.toggle('mobile-nav-item--active', isActive);
+      btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+    });
+
+    setMobileSidebarOpen(false);
+    syncPhotoInspectionClass();
+
+    if (view === 'camera' && activeStream) {
+      window.requestAnimationFrame(() => drawPreviewFrame());
+    }
+  }
+
+  navButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.viewTarget;
+      switchStudioView(target);
+      if (target === 'camera' && !activeStream && btn.id === 'header-get-started-btn') {
+        startCamera({ facingMode: currentFacingMode });
+      }
+    });
+  });
+
+  if (mobileMenuBtn) {
+    mobileMenuBtn.addEventListener('click', () => {
+      if (isDesktopViewport()) {
+        const currentlyHidden = appShellEl?.classList.contains('is-sidebar-hidden');
+        setSidebarHiddenDesktop(!currentlyHidden);
+      } else {
+        const isOpen = studioSidebarEl?.classList.contains('is-drawer-open');
+        setMobileSidebarOpen(!isOpen);
+      }
+    });
+  }
+
+  if (sidebarCloseBtn) {
+    sidebarCloseBtn.addEventListener('click', () => {
+      if (isDesktopViewport()) {
+        setSidebarHiddenDesktop(true);
+      } else {
+        setMobileSidebarOpen(false);
+      }
+    });
+  }
+
+  try {
+    if (window.localStorage?.getItem(SIDEBAR_STORAGE_KEY) === '1') {
+      setSidebarHiddenDesktop(true);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+
+  if (sidebarBackdropEl) {
+    sidebarBackdropEl.addEventListener('click', () => setMobileSidebarOpen(false));
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && studioSidebarEl?.classList.contains('is-drawer-open')) {
+      setMobileSidebarOpen(false);
+    }
+  });
+
+  if (retakeBtn) {
+    retakeBtn.addEventListener('click', () => {
+      if (appShellEl?.dataset.activeView === 'gallery') {
+        switchStudioView('camera');
+      }
+    });
+  }
+
+  if (backToCameraBtn) {
+    backToCameraBtn.addEventListener('click', () => {
+      switchStudioView('camera');
+    });
+  }
+
+  if (typeof MutationObserver === 'function') {
+    if (galleryCountSourceEl) {
+      new MutationObserver(syncGalleryBadges).observe(galleryCountSourceEl, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+    }
+    if (previewContainerEl) {
+      new MutationObserver(syncPhotoInspectionClass).observe(previewContainerEl, {
+        attributes: true,
+        attributeFilter: ['class'],
+      });
+    }
+  }
+
+  if (promptAllowCameraBtn) {
+    promptAllowCameraBtn.addEventListener('click', () => {
+      startCamera({ facingMode: currentFacingMode });
+    });
+  }
+
+  if (homeStartDetectingBtn) {
+    homeStartDetectingBtn.addEventListener('click', () => {
+      switchStudioView('camera');
+      if (!activeStream) {
+        startCamera({ facingMode: currentFacingMode });
+      }
+    });
+  }
+
+  if (settingsAutoCaptureInput) {
+    settingsAutoCaptureInput.checked = autoSmileCameraInput ? autoSmileCameraInput.checked : true;
+    settingsAutoCaptureInput.addEventListener('change', (event) => {
+      const enabled = Boolean(event.target.checked);
+      syncAutoSmileControls(enabled);
+      window.SmileCaptureGallery?.setAutoSmileEnabled(enabled);
+    });
+  }
+
+  if (autoSmileCameraInput && settingsAutoCaptureInput) {
+    autoSmileCameraInput.addEventListener('change', () => {
+      settingsAutoCaptureInput.checked = autoSmileCameraInput.checked;
+    });
+  }
+
+  if (settingsShutterSoundInput) {
+    settingsShutterSoundInput.checked = !(window.SmileCaptureGallery?.isMuted?.() ?? false);
+    settingsShutterSoundInput.addEventListener('change', (event) => {
+      window.SmileCaptureGallery?.setMuted(!event.target.checked);
+    });
+  }
+
+  if (muteSoundBtn && settingsShutterSoundInput) {
+    muteSoundBtn.addEventListener('click', () => {
+      settingsShutterSoundInput.checked = !(window.SmileCaptureGallery?.isMuted?.() ?? false);
+    });
+  }
+
+  if (settingsSaveMirroredInput) {
+    settingsSaveMirroredInput.checked = Boolean(window.SPEC_SHEET.SAVE_MIRRORED);
+    settingsSaveMirroredInput.addEventListener('change', (event) => {
+      window.SPEC_SHEET.SAVE_MIRRORED = Boolean(event.target.checked);
+    });
+  }
+
+  function applySensitivityPercent(rawPct) {
+    const pct = Math.max(20, Math.min(100, Number(rawPct) || 80));
+    if (settingsSensitivityInput) settingsSensitivityInput.value = String(pct);
+    if (settingsSensitivityValueEl) settingsSensitivityValueEl.textContent = `${pct}%`;
+
+    // 80% default maps directly to minHappyProb=0.70 (starts 3s timer at ~70% smile)
+    window.SPEC_SHEET.minHappyProb = Number((0.98 - (pct / 100) * 0.35).toFixed(2));
+    window.SPEC_SHEET.mouthWidthMin = Number((0.32 - (pct / 100) * 0.05).toFixed(2));
+    if (window.SPEC_SHEET.smile) {
+      window.SPEC_SHEET.smile.minNeighbors = Math.max(8, Math.round(25 - (pct / 100) * 12.5));
+    }
+
+    try {
+      window.localStorage?.setItem('smileCapture.sensitivity', String(pct));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  if (settingsSensitivityInput) {
+    let savedSens = 80;
+    try {
+      const stored = Number(window.localStorage?.getItem('smileCapture.sensitivity'));
+      if (Number.isFinite(stored) && stored >= 20 && stored <= 100) {
+        savedSens = stored;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    applySensitivityPercent(savedSens);
+    settingsSensitivityInput.addEventListener('input', (event) => {
+      applySensitivityPercent(event.target.value);
+    });
+  }
+
+  settingsTabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.settingsTab || 'general';
+      settingsTabBtns.forEach((b) => {
+        const active = b.dataset.settingsTab === tab;
+        b.classList.toggle('settings-tab-btn--active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      Object.entries(settingsPanes).forEach(([key, paneEl]) => {
+        if (paneEl) paneEl.hidden = key !== tab;
+      });
+    });
+  });
+
+  const THEME_STORAGE_KEY = 'smileCapture.themeMode';
+  const systemDarkQuery =
+    typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function applyThemeMode(mode) {
+    const choice = ['light', 'dark', 'system'].includes(mode) ? mode : 'light';
+    const resolvedTheme =
+      choice === 'system' ? (systemDarkQuery?.matches ? 'dark' : 'light') : choice;
+    const isDark = resolvedTheme === 'dark';
+    document.documentElement.setAttribute('data-theme', resolvedTheme);
+    themeChoiceButtons.forEach((b) => {
+      b.classList.toggle('theme-chip--active', b.dataset.themeChoice === choice);
+    });
+    if (camThemeToggleBtn) {
+      const nextLabel = isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode';
+      camThemeToggleBtn.setAttribute('aria-pressed', String(isDark));
+      camThemeToggleBtn.setAttribute('aria-label', nextLabel);
+      camThemeToggleBtn.setAttribute('title', nextLabel);
+    }
+    if (camThemeIconEl) {
+      camThemeIconEl.innerHTML = isDark
+        ? '<path d="M15.8 12.2A6.3 6.3 0 0 1 7.8 4.2A6.5 6.5 0 1 0 15.8 12.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>'
+        : '<circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.7"/><path d="M10 2.5V4.2M10 15.8V17.5M2.5 10H4.2M15.8 10H17.5M4.7 4.7L5.9 5.9M14.1 14.1L15.3 15.3M15.3 4.7L14.1 5.9M5.9 14.1L4.7 15.3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>';
+    }
+    try {
+      window.localStorage?.setItem(THEME_STORAGE_KEY, choice);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  let initialThemeMode = 'light';
+  try {
+    const storedTheme = window.localStorage?.getItem(THEME_STORAGE_KEY);
+    if (['light', 'dark', 'system'].includes(storedTheme)) {
+      initialThemeMode = storedTheme;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  applyThemeMode(initialThemeMode);
+
+  if (systemDarkQuery?.addEventListener) {
+    systemDarkQuery.addEventListener('change', () => {
+      try {
+        if (window.localStorage?.getItem(THEME_STORAGE_KEY) === 'system') {
+          applyThemeMode('system');
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
+  }
+
+  themeChoiceButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyThemeMode(btn.dataset.themeChoice);
+    });
+  });
+
+  camThemeToggleBtn?.addEventListener('click', () => {
+    const currentIsDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    applyThemeMode(currentIsDark ? 'light' : 'dark');
+  });
+
+  syncGalleryBadges();
+  switchStudioView('home');
 })();
